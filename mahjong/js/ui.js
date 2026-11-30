@@ -1,0 +1,1155 @@
+/* UI: router, views (home, lessons, play, words, prefs), quizzes and the game table. */
+(function () {
+  const MJ = window.MJ;
+  const app = document.getElementById('app');
+
+  // ---------------- storage & settings (MJ.Store keeps them locally and syncs when signed in) ----------------
+  const Store = MJ.Store;
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const DEFAULTS = { showEn: false, pinyin: true, tileNames: false, coach: true, speak: true, callouts: false, speed: 'normal' };
+  const settings = Object.assign({}, DEFAULTS, Store.get('settings') || {});
+  const progress = Object.assign({}, Store.get('progress') || {});
+  function applySettings() {
+    document.documentElement.classList.toggle('show-en', settings.showEn);
+    document.documentElement.classList.toggle('no-pinyin', !settings.pinyin);
+  }
+  function saveSettings() { Store.set('settings', clone(settings)); applySettings(); }
+  function saveProgress() { Store.set('progress', clone(progress)); }
+  const lessonsDone = () => MJ.LESSONS.filter((l) => progress[l.id]).length;
+  function recordStat(gen, ok) {
+    const stats = (progress.stats = progress.stats || {});
+    const st = (stats[gen] = stats[gen] || { right: 0, total: 0 });
+    st.total++;
+    if (ok) st.right++;
+    saveProgress();
+  }
+  applySettings();
+
+  // ---------------- helpers ----------------
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const svgCache = Array.from({ length: 34 }, (_, t) => MJ.tileSVG(t));
+
+  function termHTML(zh, py, en) {
+    const short = en.split(' – ')[0];
+    return `<span class="term" tabindex="0" role="button" data-zh="${esc(zh)}" data-py="${esc(py)}" data-en="${esc(en)}"><ruby>${zh}<rt>${py}</rt></ruby><span class="gloss">${esc(short)}</span></span>`;
+  }
+  function term(key) {
+    const t = MJ.TERMS[key];
+    if (!t) return key;
+    return termHTML(t.zh, t.py, t.en);
+  }
+  function tileTerm(t) {
+    const n = MJ.tileName(t);
+    return termHTML(n.zh, n.py, n.en);
+  }
+  function tileHTML(t, { size = '', cls = '', btn = false, attrs = '', label } = {}) {
+    const n = MJ.tileName(t);
+    const showLabel = label === undefined ? settings.tileNames : label;
+    const tag = btn ? 'button' : 'span';
+    const extra = btn ? ' type="button"' : ' tabindex="0" role="button"';
+    return `<${tag}${extra} class="tile ${size} ${cls}" data-t="${t}" aria-label="${esc(n.zh + ' ' + n.py + ', ' + n.en)}" ${attrs}>${svgCache[t]}${showLabel ? `<span class="tl">${n.zh}</span>` : ''}</${tag}>`;
+  }
+  const backHTML = (size = '') => `<span class="tile back ${size}" aria-hidden="true"></span>`;
+  const tilesRow = (tiles, opts) => tiles.map((t) => tileHTML(t, opts)).join('');
+
+  function rich(str) {
+    return str
+      .replace(/\[\[(\w+)\]\]/g, (_, k) => term(k))
+      .replace(/\{\{zh:([^|}]+)\|([^|}]+)\|([^}]+)\}\}/g, (_, a, b, c) => termHTML(a, b, c))
+      .replace(/\{\{tiles:([^}]+)\}\}/g, (_, spec) =>
+        `<span class="tilerow">${spec.split('|').map((g) => `<span class="tgroup">${g.split(',').map((n) => tileHTML(+n, { size: 'sm' })).join('')}</span>`).join('')}</span>`);
+  }
+
+  function btnLabel(zh, py, en) {
+    return `<span class="b-zh">${zh}</span><span class="b-py">${py}</span>${en ? `<span class="b-en">${esc(en)}</span>` : ''}`;
+  }
+
+  // ---------------- speech ----------------
+  let zhVoice = null;
+  function pickVoice() {
+    try {
+      const vs = speechSynthesis.getVoices();
+      zhVoice = vs.find((v) => /zh[-_]CN/i.test(v.lang)) || vs.find((v) => /^zh/i.test(v.lang)) || null;
+    } catch (e) { zhVoice = null; }
+  }
+  if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  function speak(text, force) {
+    if (!(force || settings.speak) || !('speechSynthesis' in window)) return;
+    try {
+      const u = new SpeechSynthesisUtterance(text.replace(/[？?！!]/g, ''));
+      u.lang = 'zh-CN';
+      if (zhVoice) u.voice = zhVoice;
+      u.rate = 0.85;
+      speechSynthesis.cancel();
+      speechSynthesis.speak(u);
+    } catch (e) { /* no speech */ }
+  }
+
+  // ---------------- tooltip ----------------
+  const tip = document.getElementById('tip');
+  let tipFor = null;
+  function showTip(el, html) {
+    tip.innerHTML = html;
+    tip.hidden = false;
+    tipFor = el;
+    const r = el.getBoundingClientRect();
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let x = r.left + r.width / 2 - tw / 2;
+    x = Math.max(8, Math.min(window.innerWidth - tw - 8, x));
+    let y = r.bottom + 8;
+    if (y + th > window.innerHeight - 8) y = r.top - th - 8;
+    tip.style.left = x + 'px';
+    tip.style.top = Math.max(8, y) + 'px';
+  }
+  function hideTip() { tip.hidden = true; tipFor = null; }
+  window.addEventListener('scroll', hideTip, { passive: true });
+  window.addEventListener('resize', hideTip);
+
+  function tipForTerm(el) {
+    const { zh, py, en } = el.dataset;
+    showTip(el, `<div class="tip-zh">${zh}</div><div class="tip-py">${py}</div><div class="tip-en">${esc(en)}</div>`);
+    speak(zh);
+  }
+  function tipForTile(el) {
+    const t = +el.dataset.t;
+    const n = MJ.tileName(t);
+    const alias = n.alias ? `<div class="tip-alias">${n.alias.zh} <i>${n.alias.py}</i></div>` : '';
+    showTip(el, `<div class="tip-zh">${n.zh}</div><div class="tip-py">${n.py}</div><div class="tip-en">${esc(n.en)}</div>${alias}`);
+    speak(n.zh);
+  }
+
+  // ---------------- router ----------------
+  let view = 'home';
+  function route() {
+    hideTip();
+    const h = (location.hash || '#home').slice(1);
+    const dash = h.indexOf('-');
+    const name = dash < 0 ? h : h.slice(0, dash);
+    const arg = dash < 0 ? null : h.slice(dash + 1);
+    view = ['home', 'lessons', 'lesson', 'play', 'words', 'prefs'].includes(name) ? name : 'home';
+    document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.v === view || (view === 'lesson' && a.dataset.v === 'lessons')));
+    if (view === 'home') renderHome();
+    else if (view === 'lessons') renderLessons();
+    else if (view === 'lesson') openLesson(arg);
+    else if (view === 'play') { if (!play.match) startMatch(Store.get('match')); renderPlay(); }
+    else if (view === 'words') renderWords();
+    else if (view === 'prefs') renderPrefs();
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', route);
+
+  // ---------------- home ----------------
+  function renderHome() {
+    const done = lessonsDone();
+    const fan = [0, 13, 22, 27, 31, 32, 33].map((t, i) => tileHTML(t, { cls: 'fan-tile', attrs: `style="--i:${i}"`, label: false })).join('');
+    app.innerHTML = `
+      <section class="hero">
+        <div class="hero-fan">${fan}</div>
+        <h1 class="display">麻将学堂</h1>
+        <p class="hero-py">májiàng xuétáng</p>
+        <p class="lede">Learn mahjong and its Mandarin vocabulary. Tap any Chinese word or tile to see the English and hear it spoken.</p>
+      </section>
+      <section class="cards">
+        <a class="card" href="#lessons">
+          <span class="card-zh">学习</span><span class="card-py">xuéxí</span>
+          <span class="card-title">Lessons</span>
+          <span class="card-text">Tiles, sets, winning hands, waits, discards and scoring, each with practice questions.</span>
+          <span class="card-meta">${done} / ${MJ.LESSONS.length} done</span>
+        </a>
+        <a class="card card-play" href="#play">
+          <span class="card-zh">对局</span><span class="card-py">duìjú</span>
+          <span class="card-title">Play</span>
+          <span class="card-text">A full game against three computer players, with a coach that suggests discards and reviews your choices.</span>
+          <span class="card-meta">${play.match ? 'Continue game' : 'Basic rules'}</span>
+        </a>
+        <a class="card" href="#words">
+          <span class="card-zh">词汇</span><span class="card-py">cíhuì</span>
+          <span class="card-title">Vocabulary</span>
+          <span class="card-text">Every tile name and mahjong term, with pinyin and audio.</span>
+          <span class="card-meta">${Object.keys(MJ.TERMS).length + 34} words</span>
+        </a>
+      </section>
+      <p class="note">Rules: ${termHTML('基础规则', 'jīchǔ guīzé', 'basic rules')} (136 tiles, no flowers). A ${term('hangzhou')} mode with ${term('caishen')} comes next. See the last lesson for questions to ask your friends.</p>`;
+  }
+
+  // ---------------- lessons ----------------
+  function renderLessons() {
+    app.innerHTML = `
+      <h1 class="page-title">${term('xuexi')} <span class="sub">Lessons</span></h1>
+      <ol class="lesson-list">
+        ${MJ.LESSONS.map((l, i) => `
+          <li><a class="lesson-item ${progress[l.id] ? 'done' : ''}" href="#lesson-${l.id}">
+            <span class="li-num">${i + 1}</span>
+            <span class="li-zh"><ruby>${l.zh}<rt>${l.py}</rt></ruby></span>
+            <span class="li-en">${l.en}</span>
+            <span class="li-state">${progress[l.id] ? 'Done' : l.steps.length + ' steps'}</span>
+          </a></li>`).join('')}
+      </ol>`;
+  }
+
+  const lessonState = { id: null, step: 0, quiz: null, mcq: null };
+
+  function openLesson(id) {
+    const lesson = MJ.LESSONS.find((l) => l.id === id) || MJ.LESSONS[0];
+    if (lessonState.id !== lesson.id) Object.assign(lessonState, { id: lesson.id, step: 0, quiz: null, mcq: null });
+    renderLesson();
+  }
+
+  function renderLesson() {
+    const idx = MJ.LESSONS.findIndex((l) => l.id === lessonState.id);
+    const lesson = MJ.LESSONS[idx];
+    const step = lesson.steps[lessonState.step];
+    const last = lessonState.step === lesson.steps.length - 1;
+    if (last && !progress[lesson.id]) { progress[lesson.id] = true; saveProgress(); }
+    const next = MJ.LESSONS[idx + 1];
+    app.innerHTML = `
+      <div class="lesson">
+        <a class="back" href="#lessons">← All lessons</a>
+        <h1 class="page-title"><ruby>${lesson.zh}<rt>${lesson.py}</rt></ruby> <span class="sub">${lesson.en}</span></h1>
+        <nav class="steps" aria-label="Steps">
+          ${lesson.steps.map((s, i) => `<button type="button" class="step ${i === lessonState.step ? 'on' : ''} ${i < lessonState.step ? 'seen' : ''}" data-act="step" data-i="${i}">${s.title}</button>`).join('')}
+        </nav>
+        <article class="step-body">
+          <h2>${step.title}</h2>
+          ${rich(step.body)}
+          ${step.widget ? `<div id="widget" class="widget">${widgetHTML(step.widget)}</div>` : ''}
+        </article>
+        <div class="step-nav">
+          ${lessonState.step > 0 ? `<button type="button" class="btn ghost" data-act="step" data-i="${lessonState.step - 1}">← Back</button>` : '<span></span>'}
+          ${!last ? `<button type="button" class="btn primary" data-act="step" data-i="${lessonState.step + 1}">Next →</button>`
+            : next ? `<a class="btn primary" href="#lesson-${next.id}">Next lesson: ${next.zh} →</a>`
+            : `<a class="btn primary" href="#play">Play a game →</a>`}
+        </div>
+      </div>`;
+  }
+
+  function widgetHTML(w) {
+    if (w.type === 'gallery') {
+      return `<div class="gallery">${w.tiles.map((t) => {
+        const n = MJ.tileName(t);
+        return `<figure>${tileHTML(t, { size: 'lg', label: false })}<figcaption><b>${n.zh}</b><span>${n.py}</span><small>${esc(n.en)}</small></figcaption></figure>`;
+      }).join('')}</div>`;
+    }
+    if (w.type === 'fantable') {
+      const rows = Object.entries(MJ.FAN).map(([k, v]) => `<tr><td>${term(k)}</td><td class="num">${v}</td><td class="en-col">${esc(MJ.TERMS[k].en)}</td></tr>`).join('');
+      return `<div class="table-wrap"><table class="fan-table"><thead><tr><th>Pattern</th><th class="num">${term('fan')}</th><th class="en-col">Meaning</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <p class="small">${term('minggang')}, ${term('angang')} and ${term('jianke')} count once per set.</p>`;
+    }
+    if (w.type === 'quiz') {
+      if (!lessonState.quiz || lessonState.quiz.gen !== w.gen) lessonState.quiz = { gen: w.gen, q: MJ.Questions[w.gen](), answer: null, right: 0, total: 0, sel: new Set() };
+      return quizHTML(lessonState.quiz);
+    }
+    if (w.type === 'mcq') {
+      if (!lessonState.mcq) lessonState.mcq = { i: 0, answer: null, right: 0 };
+      return mcqHTML(lessonState.mcq);
+    }
+    return '';
+  }
+
+  function rerenderWidget() {
+    const el = document.getElementById('widget');
+    const lesson = MJ.LESSONS.find((l) => l.id === lessonState.id);
+    if (el) el.innerHTML = widgetHTML(lesson.steps[lessonState.step].widget);
+  }
+
+  // ---------------- quizzes ----------------
+  const zhNeither = termHTML('都不是', 'dōu bú shì', 'neither');
+
+  function allTime(gen) {
+    const st = progress.stats && progress.stats[gen];
+    return st ? ` · ${termHTML('总共', 'zǒnggòng', 'all time')} ${st.right} / ${st.total}` : '';
+  }
+  function scoreLine(qz) {
+    return `<div class="quiz-score">${termHTML('答对', 'dá duì', 'correct answers')} <b>${qz.right}</b> / ${qz.total}${allTime(qz.gen)}</div>`;
+  }
+  const verdict = (ok, text) => `<div class="verdict ${ok ? 'good' : 'bad'}"><b>${ok ? termHTML('对', 'duì', 'correct') : termHTML('不对', 'bú duì', 'not quite')}</b> ${text || ''}</div>`;
+  const nextBtn = `<button type="button" class="btn primary" data-act="qnext">${btnLabel('下一题', 'xià yì tí', 'next question')}</button>`;
+
+  function groupsHTML(groups, winTile) {
+    let marked = winTile == null;
+    return `<div class="groups">${groups.map((g) => {
+      const tiles = g.tiles.map((t) => {
+        let cls = g.open ? 'open' : '';
+        if (!marked && t === winTile && !g.open) { cls += ' win'; marked = true; }
+        return tileHTML(t, { size: 'sm', cls });
+      }).join('');
+      return `<span class="grp"><span class="grp-tiles">${tiles}</span>${g.label ? `<span class="grp-label">${g.label}</span>` : ''}</span>`;
+    }).join('')}</div>`;
+  }
+
+  function decompositionGroups(score, concealedTiles) {
+    if (!score || score.form === 'qidui' || !score.decomposition) {
+      const c = MJ.toCounts(concealedTiles);
+      const groups = [];
+      for (let t = 0; t < 34; t++) for (let k = 0; k < Math.floor(c[t] / 2); k++) groups.push({ tiles: [t, t], label: term('duizi') });
+      return groups;
+    }
+    const d = score.decomposition;
+    const groups = d.sets.map((s) => {
+      const tiles = s.type === 'shunzi' ? [s.tile, s.tile + 1, s.tile + 2] : s.type === 'gang' ? [s.tile, s.tile, s.tile, s.tile] : [s.tile, s.tile, s.tile];
+      const key = s.type === 'gang' ? (s.gangType === 'angang' ? 'angang' : 'minggang') : s.type;
+      return { tiles, label: term(key), open: !s.concealed };
+    });
+    groups.push({ tiles: [d.pair, d.pair], label: term('jiang') });
+    return groups;
+  }
+
+  function quizHTML(qz) {
+    const q = qz.q;
+    const answered = qz.answer !== null;
+    let html = '';
+    if (q.type === 'name') {
+      if (q.mode === 'tile2name') {
+        html += `<p class="q">What is this tile called?</p><div class="q-tile">${tileHTML(q.tile, { size: 'lg', label: false })}</div><div class="choices">`;
+        html += q.choices.map((t) => {
+          const n = MJ.tileName(t);
+          const st = answered ? (t === q.answer ? 'right' : t === qz.answer ? 'wrong' : '') : '';
+          return `<button type="button" class="choice ${st}" data-act="qans" data-v="${t}" ${answered ? 'disabled' : ''}>${btnLabel(n.zh, n.py)}</button>`;
+        }).join('') + '</div>';
+      } else {
+        const n = MJ.tileName(q.tile);
+        html += `<p class="q">Which tile is <b class="big-zh">${n.zh}</b> <span class="py">${n.py}</span>?</p><div class="choices tiles">`;
+        html += q.choices.map((t) => {
+          const st = answered ? (t === q.answer ? 'right' : t === qz.answer ? 'wrong' : '') : '';
+          return `<button type="button" class="choice tilechoice ${st}" data-act="qans" data-v="${t}" ${answered ? 'disabled' : ''}>${tileHTML(t, { size: 'lg', label: false }).replace('role="button"', '').replace('tabindex="0"', '')}</button>`;
+        }).join('') + '</div>';
+      }
+      if (answered) {
+        const n = MJ.tileName(q.tile);
+        html += verdict(+qz.answer === q.answer, `${n.zh} <i>${n.py}</i> = ${esc(n.en)}`);
+      }
+    }
+
+    if (q.type === 'meld') {
+      html += `<div class="q-tiles">${tilesRow(q.tiles, { size: 'lg' })}</div><div class="choices">`;
+      const opts = [['shunzi', term('shunzi')], ['kezi', term('kezi')], ['none', zhNeither]];
+      html += opts.map(([v, lab]) => {
+        const st = answered ? (v === q.answer ? 'right' : v === qz.answer ? 'wrong' : '') : '';
+        return `<button type="button" class="choice ${st}" data-act="qans" data-v="${v}" ${answered ? 'disabled' : ''}>${lab}</button>`;
+      }).join('') + '</div>';
+      if (answered) html += verdict(qz.answer === q.answer, esc(q.why));
+    }
+
+    if (q.type === 'win') {
+      html += `<div class="q-tiles hand-row">${tilesRow(q.tiles, { size: 'md' })}</div><div class="choices">`;
+      html += [['yes', btnLabel('胡', 'hú', 'a win')], ['no', btnLabel('不胡', 'bù hú', 'not a win')]].map(([v, lab]) => {
+        const right = (v === 'yes') === q.answer;
+        const st = answered ? (right ? 'right' : v === qz.answer ? 'wrong' : '') : '';
+        return `<button type="button" class="choice ${st}" data-act="qans" data-v="${v}" ${answered ? 'disabled' : ''}>${lab}</button>`;
+      }).join('') + '</div>';
+      if (answered) {
+        const ok = (qz.answer === 'yes') === q.answer;
+        if (q.answer) html += verdict(ok, `It splits like this:`) + groupsHTML(decompositionGroups(q.detail, q.tiles));
+        else html += verdict(ok, `It can't be split into 4 sets + a pair. ${term('xiangting')}: ${q.detail.shanten}.`);
+      }
+    }
+
+    if (q.type === 'wait') {
+      html += `<div class="q-tiles hand-row">${tilesRow(q.tiles, { size: 'md' })}</div>`;
+      html += `<p class="small">Select every tile that would complete the hand.</p><div class="picker">`;
+      html += q.picker.map((t) => {
+        let st = qz.sel.has(t) ? 'sel' : '';
+        if (answered) st += q.waits.includes(t) ? ' right' : qz.sel.has(t) ? ' wrong' : '';
+        return `<button type="button" class="pick ${st}" data-act="qpick" data-v="${t}" ${answered ? 'disabled' : ''} aria-pressed="${qz.sel.has(t)}">${tileHTML(t, { size: 'sm', label: false }).replace('role="button"', '').replace('tabindex="0"', '')}</button>`;
+      }).join('') + '</div>';
+      if (!answered) html += `<div class="choices"><button type="button" class="btn primary" data-act="qwait" ${qz.sel.size ? '' : 'disabled'}>${btnLabel('确定', 'quèdìng', 'check')}</button></div>`;
+      else {
+        const ok = q.waits.length === qz.sel.size && q.waits.every((t) => qz.sel.has(t));
+        html += verdict(ok, `It waits for (${term('ting')}): ${q.waits.map((t) => tileTerm(t)).join(' ')}`);
+      }
+    }
+
+    if (q.type === 'discard') {
+      html += `<div class="q-tiles hand-row">${q.tiles.map((t, i) => {
+        let st = '';
+        if (answered) st = q.best.includes(t) ? 'right' : t === qz.answer ? 'wrong' : '';
+        return `<button type="button" class="choice-tile ${st}" data-act="qans" data-v="${t}" ${answered ? 'disabled' : ''}>${tileHTML(t, { size: 'md' }).replace('role="button"', '').replace('tabindex="0"', '')}</button>`;
+      }).join('')}</div>`;
+      if (answered) {
+        const mine = q.options.find((o) => o.tile === +qz.answer);
+        const best = q.options[0];
+        const ok = q.best.includes(+qz.answer);
+        const top = [];
+        for (const o of q.options) { if (top.length >= 3) break; if (!top.some((x) => x.tile === o.tile)) top.push(o); }
+        html += verdict(ok, ok
+          ? `Discarding ${tileTerm(+qz.answer)} leaves ${term('xiangting')} ${mine.shanten} with ${mine.ukeire} ${term('jinzhang')}.`
+          : `Discarding ${tileTerm(+qz.answer)}: ${term('xiangting')} ${mine.shanten}, ${mine.ukeire} ${term('jinzhang')}. Best: ${q.best.map(tileTerm).join(' / ')} gives ${term('xiangting')} ${best.shanten}, ${best.ukeire} ${term('jinzhang')}.`);
+        html += optionsTable(top);
+      }
+    }
+
+    if (q.type === 'score') {
+      const W = ['东', '南', '西', '北'];
+      const meldGroups = q.melds.map((m) => ({ tiles: m.tiles, open: true, label: term(m.type) }));
+      html += `<div class="ctx-chips">
+        <span class="chip">${q.selfDraw ? term('zimo') : term('dianpao')}</span>
+        <span class="chip">${term('menfeng')} ${W[q.seatWind]}</span>
+        <span class="chip">${term('quanfeng')} ${W[q.roundWind]}</span>
+      </div>
+      <div class="q-tiles hand-row">${tilesRow(q.concealed, { size: 'md' })}${q.melds.length ? `<span class="meld-sep"></span>${groupsHTML(meldGroups)}` : ''}</div>
+      <div class="choices">`;
+      html += q.choices.map((v) => {
+        const st = answered ? (v === q.answer ? 'right' : v === +qz.answer ? 'wrong' : '') : '';
+        return `<button type="button" class="choice ${st}" data-act="qans" data-v="${v}" ${answered ? 'disabled' : ''}>${btnLabel(v + ' 番', v + ' fān')}</button>`;
+      }).join('') + '</div>';
+      if (answered) html += verdict(+qz.answer === q.answer, '') + fanList(q.score);
+    }
+
+    html += `<div class="quiz-foot">${scoreLine(qz)}${answered ? nextBtn : ''}</div>`;
+    return html;
+  }
+
+  function optionsTable(opts) {
+    return `<div class="table-wrap"><table class="opt-table"><thead><tr><th>${term('dapai')}</th><th class="num">${term('xiangting')}</th><th class="num">${term('jinzhang')}</th></tr></thead><tbody>
+      ${opts.map((o) => `<tr><td>${tileHTML(o.tile, { size: 'xs', label: false })} ${MJ.tileName(o.tile).zh}</td><td class="num">${o.shanten}</td><td class="num">${o.ukeire}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  }
+
+  function fanList(score) {
+    return `<ul class="fan-list">${score.items.map((it) => `<li><span>${term(it.key)}${it.count > 1 ? ` ×${it.count}` : ''}</span><b>${it.fan} 番</b></li>`).join('')}
+      <li class="total"><span>${termHTML('合计', 'héjì', 'total')}</span><b>${score.fan} 番</b></li></ul>`;
+  }
+
+  function answerQuiz(v) {
+    const qz = lessonState.quiz;
+    if (!qz || qz.answer !== null) return;
+    qz.answer = v;
+    qz.total++;
+    const q = qz.q;
+    let ok = false;
+    if (q.type === 'name') ok = +v === q.answer;
+    if (q.type === 'meld') ok = v === q.answer;
+    if (q.type === 'win') ok = (v === 'yes') === q.answer;
+    if (q.type === 'discard') ok = q.best.includes(+v);
+    if (q.type === 'score') ok = +v === q.answer;
+    if (q.type === 'wait') ok = q.waits.length === qz.sel.size && q.waits.every((t) => qz.sel.has(t));
+    if (ok) qz.right++;
+    recordStat(qz.gen, ok);
+    if (q.type === 'name') speak(MJ.tileName(q.tile).zh);
+    rerenderWidget();
+  }
+
+  function mcqHTML(st) {
+    const q = MJ.FLOW_MCQ[st.i];
+    const answered = st.answer !== null;
+    let html = `<p class="q-count">Question ${st.i + 1} of ${MJ.FLOW_MCQ.length}</p><p class="q">${rich(q.q)}</p><div class="choices col">`;
+    html += q.choices.map((c, i) => {
+      const s = answered ? (i === q.answer ? 'right' : i === st.answer ? 'wrong' : '') : '';
+      return `<button type="button" class="choice ${s}" data-act="mcq" data-v="${i}" ${answered ? 'disabled' : ''}>${rich(c)}</button>`;
+    }).join('') + '</div>';
+    if (answered) html += verdict(st.answer === q.answer, rich(q.explain));
+    const more = st.i < MJ.FLOW_MCQ.length - 1;
+    html += `<div class="quiz-foot"><div class="quiz-score">${termHTML('答对', 'dá duì', 'correct answers')} <b>${st.right}</b> / ${st.i + (answered ? 1 : 0)}${allTime('flow')}</div>
+      ${answered ? (more ? `<button type="button" class="btn primary" data-act="mcqnext">${btnLabel('下一题', 'xià yì tí', 'next question')}</button>` : `<button type="button" class="btn" data-act="mcqreset">${btnLabel('再来', 'zài lái', 'start over')}</button>`) : ''}</div>`;
+    return html;
+  }
+
+  // ---------------- words (glossary) ----------------
+  let wordsQuery = '';
+  function renderWords() {
+    app.innerHTML = `
+      <h1 class="page-title">${term('cihui')} <span class="sub">Vocabulary</span></h1>
+      <label class="search"><span class="sr">Search</span><input id="q" type="search" placeholder="Search 汉字, pinyin or English" value="${esc(wordsQuery)}" autocomplete="off"></label>
+      <div id="word-list"></div>`;
+    renderWordList();
+  }
+  function renderWordList() {
+    const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const q = norm(wordsQuery.trim());
+    const match = (zh, py, en) => !q || norm(zh).includes(q) || norm(py).replace(/\s/g, '').includes(q.replace(/\s/g, '')) || norm(en).includes(q);
+    const tiles = [];
+    for (let t = 0; t < 34; t++) { const n = MJ.tileName(t); if (match(n.zh, n.py, n.en)) tiles.push(t); }
+    const terms = Object.entries(MJ.TERMS).filter(([, v]) => match(v.zh, v.py, v.en));
+    const row = (zh, py, en, lead = '') => `<li class="word">${lead}<span class="w-zh">${zh}</span><span class="w-py">${py}</span><span class="w-en">${esc(en)}</span><button type="button" class="say" data-act="say" data-zh="${esc(zh)}" aria-label="Say ${esc(zh)}">${SPEAKER}</button></li>`;
+    document.getElementById('word-list').innerHTML = `
+      ${terms.length ? `<h2>${termHTML('术语', 'shùyǔ', 'terms')}</h2><ul class="words">${terms.map(([, v]) => row(v.zh, v.py, v.en)).join('')}</ul>` : ''}
+      ${tiles.length ? `<h2>${termHTML('牌名', 'pái míng', 'tile names')}</h2><ul class="words">${tiles.map((t) => { const n = MJ.tileName(t); return row(n.zh, n.py, n.en + (n.alias && t === 18 ? ' · ' + n.alias.zh + ' ' + n.alias.py : n.alias ? ' · ' + n.alias.zh : ''), tileHTML(t, { size: 'sm', label: false })); }).join('')}</ul>` : ''}
+      ${!terms.length && !tiles.length ? '<p class="small">No matches. Try pinyin without tones, e.g. "peng".</p>' : ''}`;
+  }
+  const SPEAKER = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
+  // ---------------- prefs ----------------
+  function renderPrefs() {
+    const sw = (key, zh, py, en, help) => `
+      <label class="pref" for="pref-${key}">
+        <span class="pref-text"><span class="pref-zh">${termHTML(zh, py, en)}</span><span class="pref-en">${esc(en)}</span>${help ? `<span class="pref-help">${esc(help)}</span>` : ''}</span>
+        <input type="checkbox" id="pref-${key}" data-pref="${key}" ${settings[key] ? 'checked' : ''}><span class="switch" aria-hidden="true"></span>
+      </label>`;
+    const hasSpeech = 'speechSynthesis' in window;
+    app.innerHTML = `
+      <h1 class="page-title">${term('shezhi')} <span class="sub">Settings</span></h1>
+      <section id="account" class="account" aria-live="polite">${accountHTML(null)}</section>
+      <div class="prefs">
+        ${sw('pinyin', '拼音', 'pīnyīn', 'Show pinyin', 'Pinyin above every Chinese word.')}
+        ${sw('showEn', '英文', 'yīngwén', 'Always show English', 'Otherwise, tap a word to see its English.')}
+        ${sw('tileNames', '牌名', 'pái míng', 'Names under tiles', 'Print the Chinese name under each tile.')}
+        ${sw('coach', '教练', 'jiàoliàn', 'Coach during games', 'Suggests discards and reviews your choices.')}
+        ${hasSpeech ? sw('speak', '朗读', 'lǎngdú', 'Speak words when tapped', zhVoice ? '' : 'No Chinese voice found on this device; the browser may use a default voice.') : ''}
+        ${hasSpeech ? sw('callouts', '报牌', 'bào pái', 'Announce discards and claims', 'Hear "三筒!", "碰!" the way players call them out.') : ''}
+        <fieldset class="pref speed">
+          <legend><span class="pref-zh">${termHTML('速度', 'sùdù', 'speed')}</span><span class="pref-en">Computer players' speed</span></legend>
+          ${[['slow', '慢', 'màn', 'slow'], ['normal', '中', 'zhōng', 'normal'], ['fast', '快', 'kuài', 'fast']].map(([v, zh, py, en]) =>
+            `<label for="speed-${v}"><input type="radio" name="speed" id="speed-${v}" value="${v}" data-pref="speed" ${settings.speed === v ? 'checked' : ''}> ${btnLabel(zh, py, en)}</label>`).join('')}
+        </fieldset>
+        <div class="pref danger">
+          <span class="pref-text"><span class="pref-en">Lesson progress</span><span class="pref-help">${lessonsDone()} of ${MJ.LESSONS.length} lessons done, plus your all-time quiz scores.</span></span>
+          <button type="button" class="btn ghost" data-act="resetprogress">Reset</button>
+        </div>
+      </div>`;
+    if (!Store.account && acct.avail === null) {
+      Store.available().then((ok) => { acct.avail = ok; if (view === 'prefs') renderAccount(); });
+    }
+  }
+
+  // ---------------- account & sync ----------------
+  const acct = { avail: null, msg: '', busy: false };
+  const SYNC_TEXT = {
+    off: ['未登录', 'wèi dēnglù', 'not signed in'],
+    idle: ['待同步', 'dài tóngbù', 'changes waiting to sync'],
+    syncing: ['同步中', 'tóngbù zhōng', 'syncing'],
+    synced: ['已同步', 'yǐ tóngbù', 'synced'],
+    offline: ['离线', 'líxiàn', 'offline – will sync when back online'],
+    error: ['同步出错', 'tóngbù chūcuò', 'sync problem – see Settings'],
+  };
+  const ERR_TEXT = {
+    bad_user: 'Username: 2–32 characters, using letters, digits, ".", "_" or "-".',
+    bad_pin_format: 'PIN: 4 to 8 digits.',
+    exists: 'That username is taken. Log in instead, or pick another name.',
+    no_user: 'There is no account with that name yet. Use "Create account".',
+    bad_pin: 'Wrong PIN.',
+    locked: 'Too many wrong PINs. Try again in a few minutes.',
+    offline: "Can't reach your website. Check the internet connection.",
+    unavailable: "api/sync.php isn't answering. Check that it's uploaded and that your host runs PHP.",
+    no_data_dir: "The server can't create api/data/. Give the web server write permission on the api folder.",
+    not_writable: "The server can't write to api/data/. Give the web server write permission on that folder.",
+  };
+  const syncLabel = (s) => { const [zh, py, en] = SYNC_TEXT[s] || SYNC_TEXT.idle; return termHTML(zh, py, en); };
+
+  function accountHTML() {
+    const user = Store.account;
+    const msg = acct.msg ? `<p class="acct-msg">${esc(acct.msg)}</p>` : '';
+    if (user) {
+      return `<h2>${termHTML('账号', 'zhànghào', 'account')} <span class="sub">Sync</span></h2>
+        <p>Signed in as <b>${esc(user)}</b> · <span class="sync-state s-${Store.status}">${syncLabel(Store.status)}</span></p>
+        <p class="small">Settings, lesson progress, quiz scores and your game (even mid-hand) sync to every device where you sign in.</p>
+        ${msg}
+        <div class="acct-actions">
+          <button type="button" class="btn" data-act="syncnow" ${acct.busy ? 'disabled' : ''}>${btnLabel('立即同步', 'lìjí tóngbù', 'sync now')}</button>
+          <button type="button" class="btn ghost" data-act="logout" ${acct.busy ? 'disabled' : ''}>${btnLabel('退出', 'tuìchū', 'sign out')}</button>
+        </div>`;
+    }
+    if (acct.avail === false) {
+      return `<h2>${termHTML('账号', 'zhànghào', 'account')} <span class="sub">Sync</span></h2>
+        <p class="small">Syncing between devices works when the app runs on your website with <code>api/sync.php</code> uploaded. Here, everything is saved in this browser only.</p>`;
+    }
+    return `<h2>${termHTML('账号', 'zhànghào', 'account')} <span class="sub">Sync</span></h2>
+      <p class="small">Sign in with the same name and PIN on each device to share your settings, progress and game.</p>
+      <form class="acct-form" data-form="account">
+        <label for="acct-user"><span>${termHTML('用户名', 'yònghùmíng', 'username')}</span>
+          <input id="acct-user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required></label>
+        <label for="acct-pin"><span>${termHTML('密码', 'mìmǎ', 'PIN / password')}</span>
+          <input id="acct-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" minlength="4" maxlength="8" required></label>
+        ${msg}
+        <div class="acct-actions">
+          <button type="button" class="btn primary" data-act="login" ${acct.busy || acct.avail === null ? 'disabled' : ''}>${btnLabel('登录', 'dēnglù', 'log in')}</button>
+          <button type="button" class="btn" data-act="register" ${acct.busy || acct.avail === null ? 'disabled' : ''}>${btnLabel('注册', 'zhùcè', 'create account')}</button>
+        </div>
+      </form>`;
+  }
+
+  function renderAccount() {
+    const el = document.getElementById('account');
+    if (!el) return;
+    const keep = {};
+    for (const id of ['acct-user', 'acct-pin']) { const i = document.getElementById(id); if (i) keep[id] = i.value; }
+    el.innerHTML = accountHTML();
+    for (const [id, v] of Object.entries(keep)) { const i = document.getElementById(id); if (i) i.value = v; }
+  }
+
+  async function doLogin(create) {
+    const user = (document.getElementById('acct-user') || {}).value || '';
+    const pin = (document.getElementById('acct-pin') || {}).value || '';
+    if (!/^[a-zA-Z0-9_.-]{2,32}$/.test(user.trim())) { acct.msg = ERR_TEXT.bad_user; renderAccount(); return; }
+    if (!/^\d{4,8}$/.test(pin)) { acct.msg = ERR_TEXT.bad_pin_format; renderAccount(); return; }
+    acct.busy = true; acct.msg = ''; renderAccount();
+    try {
+      await Store.login(user, pin, create);
+      acct.msg = create ? 'Account created. This device now syncs.' : 'Signed in. Your data is synced.';
+    } catch (e) {
+      acct.msg = e.code === 'locked' && e.data && e.data.retryAfter
+        ? `Too many wrong PINs. Try again in ${Math.ceil(e.data.retryAfter / 60)} minutes.`
+        : ERR_TEXT[e.code] || `Sync failed (${e.code || 'error'}).`;
+    }
+    acct.busy = false;
+    renderAccount();
+  }
+
+  const chip = document.getElementById('sync-chip');
+  function updateChip() {
+    if (!chip) return;
+    chip.hidden = !Store.account;
+    chip.className = `sync-chip s-${Store.status}`;
+    chip.innerHTML = `<span class="dot" aria-hidden="true"></span>${(SYNC_TEXT[Store.status] || SYNC_TEXT.idle)[0]}`;
+    chip.title = (SYNC_TEXT[Store.status] || SYNC_TEXT.idle)[2];
+  }
+
+  Store.onStatus(() => {
+    updateChip();
+    if (view === 'prefs' && !acct.busy) renderAccount();
+  });
+
+  // Newer data arrived from another device.
+  Store.onRemote((names) => {
+    if (names.includes('settings')) {
+      for (const k of Object.keys(settings)) delete settings[k];
+      Object.assign(settings, DEFAULTS, Store.get('settings') || {});
+      applySettings();
+    }
+    if (names.includes('progress')) {
+      for (const k of Object.keys(progress)) delete progress[k];
+      Object.assign(progress, Store.get('progress') || {});
+    }
+    if (names.includes('match') && play.match) startMatch(Store.get('match'));
+    const typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (view === 'play') renderPlay();
+    else if (view === 'home') renderHome();
+    else if (view === 'lessons') renderLessons();
+    else if (view === 'prefs' && !typing) renderPrefs();
+  });
+
+  // ======================================================================
+  // ---------------- play ----------------
+  // ======================================================================
+  const SEAT = [
+    { zh: '我', py: 'wǒ', en: 'you' },
+    MJ.TERMS.xiajia, MJ.TERMS.duijia, MJ.TERMS.shangjia,
+  ];
+  const WIND = ['东', '南', '西', '北'];
+  const WIND_PY = ['dōng', 'nán', 'xī', 'běi'];
+  const seatTerm = (s) => termHTML(SEAT[s].zh, SEAT[s].py, SEAT[s].en);
+  const DELAY = { slow: 1100, normal: 650, fast: 250 };
+
+  const play = {
+    match: null, game: null, token: 0, pending: null, selected: null, advice: null,
+    feedback: [], log: [], result: null, bubbles: {}, evIdx: 0, animated: 0, nextHand: null, confirmNew: false,
+  };
+
+  /** Save the match; `at` is the turn a restored hand resumes from (null = between hands). */
+  function saveMatch(at) {
+    Store.set('match', { match: play.match.toJSON(), game: at ? play.game.toJSON() : null, resume: at || null });
+  }
+
+  /** Start a new match, or continue one from a saved snapshot. */
+  function startMatch(snap) {
+    let resume = null;
+    try {
+      if (snap && snap.match) {
+        play.match = MJ.Match.fromJSON(snap.match);
+        if (snap.game && snap.resume) resume = { game: MJ.Game.fromJSON(snap.game), at: snap.resume };
+      } else {
+        play.match = new MJ.Match();
+      }
+    } catch (e) {
+      console.error('Could not restore the saved game; starting a new one.', e);
+      play.match = new MJ.Match();
+      resume = null;
+    }
+    play.token++;
+    play.hideResult = false;
+    runLoop(play.token, resume);
+  }
+
+  async function runLoop(token, resume) {
+    const alive = () => token === play.token;
+    try {
+      while (alive()) {
+        let game, at = null;
+        if (resume) { ({ game, at } = resume); resume = null; } else game = play.match.newGame();
+        Object.assign(play, { game, result: null, log: [], feedback: [], pending: null, selected: null, advice: null, evIdx: 0, bubbles: {} });
+        if (at) {
+          play.log = game.events.filter((e) => e.type !== 'draw').reverse().slice(0, 30);
+          play.evIdx = game.events.length;
+          play.animated = game.eventId;
+        }
+        const agents = window.MJ_AUTOPLAY ? [MJ.AI, MJ.AI, MJ.AI, MJ.AI] : [Human, Bot, Bot, Bot]; // autoplay is for screenshot tests
+        const res = await MJ.playHand(game, agents, {
+          update: () => { if (alive()) { processEvents(); renderPlayIfVisible(); } },
+          turnStart: (st) => { if (alive()) saveMatch(st); },
+          alive,
+        }, at);
+        if (!alive()) return;
+        processEvents();
+        play.match.record(res);
+        saveMatch(null);
+        play.result = res;
+        play.pending = null;
+        if (res.type === 'win') speak(res.selfDraw ? '自摸' : '胡了', settings.callouts);
+        renderPlayIfVisible();
+        await new Promise((r) => { play.nextHand = r; });
+      }
+    } catch (e) {
+      if (!(e instanceof MJ.Abort)) { console.error(e); }
+    }
+  }
+
+  const Bot = {
+    async turn(game, seat, opts) {
+      await sleep(DELAY[settings.speed] || 650);
+      return MJ.AI.turn(game, seat, opts);
+    },
+    async claim(game, seat, tile, from, opts) {
+      return MJ.AI.claim(game, seat, tile, from, opts);
+    },
+  };
+
+  const Human = {
+    turn(game, seat, opts) {
+      return new Promise((resolve) => {
+        play.pending = { kind: 'turn', opts, resolve };
+        play.selected = null;
+        play.advice = MJ.Coach.turnAdvice(game, seat, opts);
+        renderPlayIfVisible();
+      });
+    },
+    claim(game, seat, tile, from, opts) {
+      return new Promise((resolve) => {
+        play.pending = { kind: 'claim', opts, tile, from, resolve };
+        play.advice = MJ.Coach.claimAdvice(game, seat, tile, opts);
+        renderPlayIfVisible();
+      });
+    },
+  };
+
+  function resolvePending(action) {
+    const p = play.pending;
+    if (!p) return;
+    if (p.kind === 'turn' && action.type === 'discard') {
+      const r = MJ.Coach.review(play.advice, action.tile);
+      if (r) { play.feedback.unshift(r); play.feedback.length = Math.min(play.feedback.length, 4); }
+    }
+    play.pending = null;
+    play.selected = null;
+    play.advice = null;
+    p.resolve(action);
+  }
+
+  const CALL = {
+    peng: ['碰', 'pèng'], chi: ['吃', 'chī'], minggang: ['杠', 'gàng'], angang: ['杠', 'gàng'], jiagang: ['杠', 'gàng'], hu: ['胡', 'hú'],
+  };
+
+  function processEvents() {
+    const g = play.game;
+    while (play.evIdx < g.events.length) {
+      const e = g.events[play.evIdx++];
+      if (e.type === 'draw') continue;
+      play.log.unshift(e);
+      if (play.log.length > 30) play.log.length = 30;
+      if (e.type === 'discard') {
+        if (e.seat !== 0) speak(MJ.tileName(e.tile).zh, settings.callouts);
+      } else if (CALL[e.type]) {
+        const [zh, py] = e.type === 'hu' && e.selfDraw ? ['自摸', 'zìmō'] : CALL[e.type];
+        const id = e.id;
+        play.bubbles[e.seat] = { zh, py, id };
+        speak(zh, settings.callouts);
+        setTimeout(() => {
+          if (play.bubbles[e.seat] && play.bubbles[e.seat].id === id) { delete play.bubbles[e.seat]; renderPlayIfVisible(); }
+        }, 1500);
+      }
+    }
+  }
+
+  function eventText(e) {
+    const who = seatTerm(e.seat);
+    const tile = e.tile != null ? `<span class="tname">${tileHTML(e.tile, { size: 'xs', label: false })}${MJ.tileName(e.tile).zh}</span>` : '';
+    switch (e.type) {
+      case 'discard': return `${who} ${term('dapai')} ${tile}`;
+      case 'peng': return `${who} ${term('peng')} ${tile}`;
+      case 'chi': return `${who} ${term('chi')} ${tile}`;
+      case 'minggang': return `${who} ${term('minggang')} ${tile}`;
+      case 'angang': return `${who} ${term('angang')}${e.seat === 0 ? ' ' + tile : ''}`;
+      case 'jiagang': return `${who} ${term('jiagang')} ${tile}`;
+      case 'hu': return `${who} ${e.selfDraw ? term('zimo') : term('hu')} ${tile}`;
+      case 'liuju': return term('liuju');
+      default: return '';
+    }
+  }
+
+  function renderPlayIfVisible() { if (view === 'play') renderPlay(); }
+
+  function meldsHTML(melds, size, mine) {
+    if (!melds.length) return '';
+    return `<div class="melds">${melds.map((m) => {
+      const tiles = m.tiles.map((t, i) => {
+        if (m.type === 'angang' && (!mine ? true : (i === 0 || i === 3)) && !(play.result)) return backHTML(size);
+        return tileHTML(t, { size, cls: m.claimed === t && i === m.tiles.indexOf(t) && m.type !== 'angang' ? 'claimed' : '' });
+      }).join('');
+      return `<span class="meld" title="${m.type}">${tiles}</span>`;
+    }).join('')}</div>`;
+  }
+
+  function riverHTML(seat) {
+    const g = play.game;
+    const p = g.players[seat];
+    const last = g.lastDiscard;
+    const visible = p.discards.filter((d) => !d.claimed);
+    const lastIdx = last && last.seat === seat && !p.discards[p.discards.length - 1].claimed ? visible.length - 1 : -1;
+    const fresh = lastIdx >= 0 && g.eventId > play.animated;
+    return `<div class="river" aria-label="discards">${visible.map((d, i) => tileHTML(d.tile, { size: 'river', cls: i === lastIdx ? 'last' + (fresh ? ' fresh' : '') : '' })).join('')}</div>`;
+  }
+
+  function seatHead(seat) {
+    const g = play.game;
+    const p = g.players[seat];
+    const turn = g.turn === seat && !play.result;
+    return `<div class="seat-head">
+      <span class="seat-name">${seatTerm(seat)}</span>
+      <span class="wind-badge" title="门风 ménfēng · seat wind">${termHTML(WIND[p.seatWind], WIND_PY[p.seatWind], 'seat wind (门风)')}</span>
+      ${seat === g.dealer ? `<span class="dealer-badge">${termHTML('庄', 'zhuāng', 'dealer (庄家)')}</span>` : ''}
+      <span class="seat-score">${play.match.scores[seat]}</span>
+      ${turn ? '<span class="turn-dot" aria-label="playing now"></span>' : ''}
+    </div>`;
+  }
+
+  function oppHTML(seat, pos) {
+    const g = play.game;
+    const p = g.players[seat];
+    const b = play.bubbles[seat];
+    const turn = g.turn === seat && !play.result;
+    const backs = play.result ? tilesRow(p.hand.slice().sort((a, b) => a - b), { size: 'xs' }) : Array(p.hand.length).fill(backHTML('xs')).join('');
+    return `<section class="seat opp seat-${pos} ${turn ? 'turn' : ''}" data-seat="${seat}">
+      ${seatHead(seat)}
+      <div class="opp-hand">${backs}<span class="count">${p.hand.length}</span></div>
+      ${meldsHTML(p.melds, 'xs', false)}
+      ${riverHTML(seat)}
+      ${b ? `<div class="bubble" aria-live="polite"><ruby>${b.zh}<rt>${b.py}</rt></ruby></div>` : ''}
+    </section>`;
+  }
+
+  function myHandTiles() {
+    const p = play.game.players[0];
+    const tiles = p.hand.slice();
+    let drawn = null;
+    if (play.pending && play.pending.kind === 'turn' && p.lastDrawn != null && tiles.length % 3 === 2) {
+      tiles.splice(tiles.indexOf(p.lastDrawn), 1);
+      drawn = p.lastDrawn;
+    }
+    tiles.sort((a, b) => a - b);
+    return { tiles, drawn };
+  }
+
+  function actionsHTML() {
+    const pend = play.pending;
+    const g = play.game;
+    if (play.result) return '';
+    if (!pend) {
+      return `<div class="actions waiting"><span class="wait-text">${termHTML('等', 'děng', 'waiting')} … ${seatTerm(g.turn)}</span></div>`;
+    }
+    const rec = settings.coach && play.advice && play.advice.kind === 'claim' ? play.advice.rec.type : null;
+    const recCls = (type) => (rec === type ? ' rec' : '');
+    if (pend.kind === 'turn') {
+      const o = pend.opts;
+      let html = '';
+      if (o.canHu) html += `<button type="button" class="act hu" data-act="hu">${btnLabel('胡', 'hú', 'win!')}</button>`;
+      for (const t of o.angang) html += `<button type="button" class="act" data-act="angang" data-v="${t}">${btnLabel('暗杠', 'àngàng', 'concealed kong')}${tileHTML(t, { size: 'xs', label: false })}</button>`;
+      for (const t of o.jiagang) html += `<button type="button" class="act" data-act="jiagang" data-v="${t}">${btnLabel('加杠', 'jiāgàng', 'add to pung')}${tileHTML(t, { size: 'xs', label: false })}</button>`;
+      const sel = play.selected;
+      const { tiles, drawn } = myHandTiles();
+      const all = drawn != null ? tiles.concat([drawn]) : tiles;
+      const selTile = sel != null ? all[sel] : null;
+      html += `<button type="button" class="act discard" data-act="discard" ${selTile == null ? 'disabled' : ''}>${btnLabel('打', 'dǎ', 'discard')}${selTile != null ? tileHTML(selTile, { size: 'xs', label: false }) : ''}</button>`;
+      return `<div class="actions">${html}<span class="act-help">Tap a tile, then tap it again (or 打) to discard.</span></div>`;
+    }
+    // claim
+    const o = pend.opts;
+    let html = `<span class="claim-tile">${seatTerm(pend.from)} ${term('dapai')} ${tileHTML(pend.tile, { size: 'sm', label: false })}</span>`;
+    if (o.hu) html += `<button type="button" class="act hu${recCls('hu')}" data-act="c-hu">${btnLabel(o.robKong ? '抢杠胡' : '胡', o.robKong ? 'qiǎng gàng hú' : 'hú', 'win!')}</button>`;
+    if (o.gang) html += `<button type="button" class="act${recCls('gang')}" data-act="c-gang">${btnLabel('杠', 'gàng', 'kong')}</button>`;
+    if (o.peng) html += `<button type="button" class="act${recCls('peng')}" data-act="c-peng">${btnLabel('碰', 'pèng', 'pung')}</button>`;
+    o.chi.forEach((pair, i) => {
+      const run = [pend.tile, ...pair].sort((a, b) => a - b);
+      const isRec = rec === 'chi' && play.advice.rec.pair && play.advice.rec.pair[0] === pair[0] && play.advice.rec.pair[1] === pair[1];
+      html += `<button type="button" class="act${isRec ? ' rec' : ''}" data-act="c-chi" data-v="${i}">${btnLabel('吃', 'chī', 'chow')}<span class="mini-run">${tilesRow(run, { size: 'xs', label: false })}</span></button>`;
+    });
+    html += `<button type="button" class="act pass${recCls('pass')}" data-act="c-pass">${btnLabel('过', 'guò', 'pass')}</button>`;
+    return `<div class="actions claim">${html}</div>`;
+  }
+
+  function coachHTML() {
+    const g = play.game;
+    const on = settings.coach;
+    let body = '';
+    if (on && !play.result) {
+      const adv = play.advice;
+      if (adv && adv.kind === 'turn') {
+        if (adv.canHu) {
+          body += `<p class="coach-big good">${termHTML('可以胡', 'kěyǐ hú', 'you can win')}! Press ${term('hu')}.</p>`;
+        } else {
+          const best = adv.ranked[0];
+          const tops = [];
+          for (const r of adv.ranked) { if (tops.length >= 3) break; tops.push(r); }
+          body += `<p class="coach-big">${best.shanten === 0 ? `${term('dapai')} ${adv.bestTiles.map(tileTerm).join(' / ')} → ${term('tingpai')}!` : `${termHTML('建议', 'jiànyì', 'suggestion')}: ${term('dapai')} ${adv.bestTiles.map(tileTerm).join(' / ')}`}</p>`;
+          body += optionsTable(tops);
+          if (best.shanten === 0) {
+            const w = best.tiles;
+            body += `<p class="small">Then you ${term('ting')}: ${w.map((x) => `${tileHTML(x.tile, { size: 'xs', label: false })}<span class="cnt">×${x.count}</span>`).join(' ')}</p>`;
+          }
+          if (adv.angang.length || adv.jiagang.length) body += `<p class="small">You can also declare a ${term('gang')}.</p>`;
+        }
+      } else if (adv && adv.kind === 'claim') {
+        const r = adv.rec;
+        const name = { hu: '胡', gang: '杠', peng: '碰', chi: '吃', pass: '过' }[r.type];
+        const key = { hu: 'hu', gang: 'gang', peng: 'peng', chi: 'chi', pass: 'guo' }[r.type];
+        let why = '';
+        if (r.type === 'hu') why = 'This tile completes your hand.';
+        else if (r.type === 'pass') {
+          const e = adv.evals.filter((x) => x.type !== 'hu');
+          why = e.length ? `Claiming doesn't bring you closer: ${term('xiangting')} stays ${e[0].before}${e.some((x) => x.after > x.before) ? ' or gets worse' : ''}. Keeping your hand concealed keeps ${term('menqing')} possible.` : '';
+        } else {
+          why = `${term('xiangting')} ${r.before} → ${r.after}${r.value ? `. A ${term('kezi')} of this tile also scores ${term('fan')}.` : '.'}`;
+        }
+        body += `<p class="coach-big">${termHTML('建议', 'jiànyì', 'suggestion')}: ${termHTML(name, MJ.TERMS[key].py, MJ.TERMS[key].en)}</p><p class="small">${why}</p>`;
+      } else {
+        const p = g.players[0];
+        if (p.hand.length % 3 === 1) {
+          const st = MJ.Coach.status(g, 0);
+          if (st.shanten === 0) body += `<p class="coach-big good">${term('tingpai')}! ${term('ting')}: ${st.waits.map((w) => `${tileHTML(w.tile, { size: 'xs', label: false })}<span class="cnt">×${w.count}</span>`).join(' ')}</p>`;
+          else body += `<p class="coach-big">${term('xiangting')}: <b>${st.shanten}</b></p><p class="small">${st.shanten} useful tile${st.shanten > 1 ? 's' : ''} away from ${term('tingpai')}.</p>`;
+        }
+      }
+      if (play.feedback.length) {
+        body += `<h3>${termHTML('回顾', 'huígù', 'review of your discards')}</h3><ul class="feedback">${play.feedback.map((f) => {
+          if (f.ok) return `<li class="good">${term('dapai')} ${tileTerm(f.tile)}: ${termHTML('好', 'hǎo', 'good')} ✓</li>`;
+          return `<li class="${f.close ? 'ok' : 'bad'}">${term('dapai')} ${tileTerm(f.tile)}: ${f.mine.ukeire} ${term('jinzhang')}${f.mine.shanten > f.best.shanten ? ` (${term('xiangting')} ${f.mine.shanten})` : ''}. Better: ${f.bestTiles.map(tileTerm).join(' / ')}, ${f.best.ukeire} ${term('jinzhang')}${f.mine.shanten > f.best.shanten ? ` (${term('xiangting')} ${f.best.shanten})` : ''}.</li>`;
+        }).join('')}</ul>`;
+      }
+    } else if (!on) {
+      body += `<p class="small">The coach is off. Turn it on to see suggestions.</p>`;
+    }
+    const log = play.log.slice(0, 8).map((e) => `<li>${eventText(e)}</li>`).join('');
+    return `<aside class="coach">
+      <div class="coach-head">
+        <h2>${term('jiaolian')}</h2>
+        <label class="mini-switch" for="coach-toggle"><input type="checkbox" id="coach-toggle" data-pref="coach" ${on ? 'checked' : ''}><span class="switch" aria-hidden="true"></span><span class="sr">Coach on</span></label>
+      </div>
+      ${body}
+      <h3>${termHTML('牌局记录', 'páijú jìlù', 'game log')}</h3>
+      <ul class="log">${log || '<li class="small">…</li>'}</ul>
+      <button type="button" class="btn ghost small-btn" data-act="newmatch">${play.confirmNew ? 'Tap again to start over' : btnLabel('新对局', 'xīn duìjú', 'new game')}</button>
+    </aside>`;
+  }
+
+  function resultHTML() {
+    const res = play.result;
+    if (!res) return '';
+    const m = play.match;
+    let head, hand = '', fans = '';
+    if (res.type === 'win') {
+      const how = res.selfDraw ? term('zimo') : `${term('hu')} · ${seatTerm(res.from)} ${term('dianpao')}`;
+      head = `<h2 class="res-title">${seatTerm(res.winner)} ${termHTML('胡了', 'hú le', 'won')}!</h2><p class="res-how">${how}</p>`;
+      const groups = decompositionGroups(res.score, res.concealedTiles);
+      hand = groupsHTML(groups, res.tile);
+      fans = fanList(res.score);
+    } else {
+      head = `<h2 class="res-title">${term('liuju')}</h2><p class="res-how">The wall ran out. Nobody pays.</p>`;
+    }
+    const pay = [0, 1, 2, 3].map((s) => {
+      const d = res.payments[s];
+      return `<tr><td>${seatTerm(s)}</td><td class="num ${d > 0 ? 'pos' : d < 0 ? 'neg' : ''}">${d > 0 ? '+' : ''}${d}</td><td class="num">${m.scores[s]}</td></tr>`;
+    }).join('');
+    const others = [1, 2, 3].map((s) => {
+      const p = play.game.players[s];
+      return `<div class="other-hand"><span>${seatTerm(s)}</span><span class="hand-row">${tilesRow(p.hand.slice().sort((a, b) => a - b), { size: 'xs', label: false })}</span></div>`;
+    }).join('');
+    const dealerNote = res.dealerKept ? `${term('lianzhuang')}: the dealer stays.` : `The dealer passes to ${seatTerm(m.dealer)}.`;
+    return `<div class="overlay" role="dialog" aria-modal="true" aria-label="Result">
+      <div class="result">
+        ${head}
+        ${hand}
+        ${fans}
+        <div class="table-wrap"><table class="pay-table"><thead><tr><th></th><th class="num">${termHTML('本局', 'běn jú', 'this hand')}</th><th class="num">${term('fenshu')}</th></tr></thead><tbody>${pay}</tbody></table></div>
+        <p class="small">${dealerNote}</p>
+        <details><summary>Everyone's hands</summary>${others}</details>
+        <div class="res-actions">
+          <button type="button" class="btn ghost" data-act="closeresult">See table</button>
+          <button type="button" class="btn primary" data-act="nexthand">${btnLabel('下一局', 'xià yì jú', 'next hand')}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderPlay() {
+    const g = play.game;
+    if (!g) return;
+    const p = g.players[0];
+    const { tiles, drawn } = myHandTiles();
+    const myTurn = play.pending && play.pending.kind === 'turn';
+    const hints = settings.coach && myTurn && play.advice ? play.advice.bestTiles : [];
+    let handHTML = tiles.map((t, i) => tileHTML(t, { btn: true, size: 'hand', cls: `${play.selected === i ? 'sel' : ''} ${hints.includes(t) ? 'hint' : ''}`, attrs: `data-act="pick" data-i="${i}" ${myTurn ? '' : 'aria-disabled="true"'}` })).join('');
+    if (drawn != null) {
+      const i = tiles.length;
+      handHTML += `<span class="drawn-gap"></span>` + tileHTML(drawn, { btn: true, size: 'hand', cls: `drawn ${play.selected === i ? 'sel' : ''} ${hints.includes(drawn) ? 'hint' : ''}`, attrs: `data-act="pick" data-i="${i}"` });
+    }
+    const myTurnNow = g.turn === 0 && !play.result;
+    const bubble = play.bubbles[0];
+    app.innerHTML = `
+      <div class="play">
+        <div class="table">
+          ${oppHTML(2, 'top')}
+          ${oppHTML(3, 'left')}
+          ${oppHTML(1, 'right')}
+          <div class="center">
+            <div class="center-row">${term('quanfeng')} <b class="big-zh">${WIND[g.roundWind]}</b></div>
+            <div class="center-row">${term('paiqiang')} <b>${g.wallCount}</b></div>
+            <div class="center-row small">${termHTML('第' + play.match.handNo + '局', 'dì ' + play.match.handNo + ' jú', 'hand number ' + play.match.handNo)}</div>
+          </div>
+          <section class="seat me ${myTurnNow ? 'turn' : ''}" data-seat="0">
+            ${seatHead(0)}
+            ${riverHTML(0)}
+            ${bubble ? `<div class="bubble"><ruby>${bubble.zh}<rt>${bubble.py}</rt></ruby></div>` : ''}
+          </section>
+          <section class="my-hand">
+            ${meldsHTML(p.melds, 'sm', true)}
+            <div class="hand ${myTurn ? 'active' : ''}">${handHTML}</div>
+            ${actionsHTML()}
+          </section>
+        </div>
+        ${coachHTML()}
+      </div>
+      ${play.result && !play.hideResult ? resultHTML() : ''}
+      ${play.result && play.hideResult ? `<div class="float-next"><button type="button" class="btn primary" data-act="showresult">Show result</button></div>` : ''}`;
+    play.animated = g.eventId;
+  }
+
+  // ---------------- global events ----------------
+  document.addEventListener('click', (ev) => {
+    const actEl = ev.target.closest('[data-act]');
+    if (actEl && !actEl.disabled) {
+      handleAct(actEl.dataset.act, actEl, ev);
+      return;
+    }
+    const termEl = ev.target.closest('.term');
+    if (termEl) { if (tipFor === termEl) hideTip(); else tipForTerm(termEl); return; }
+    const tileEl = ev.target.closest('.tile[data-t]');
+    if (tileEl) { if (tipFor === tileEl) hideTip(); else tipForTile(tileEl); return; }
+    hideTip();
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.term, span.tile[data-t]')) {
+      ev.preventDefault();
+      ev.target.click();
+    }
+    if (ev.key === 'Escape') hideTip();
+  });
+
+  document.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (el.dataset.pref) {
+      settings[el.dataset.pref] = el.type === 'checkbox' ? el.checked : el.value;
+      saveSettings();
+      if (view === 'play') renderPlay();
+    }
+  });
+
+  document.addEventListener('submit', (ev) => {
+    if (ev.target.dataset.form === 'account') { ev.preventDefault(); doLogin(false); }
+  });
+
+  document.addEventListener('input', (ev) => {
+    if (ev.target.id === 'q') { wordsQuery = ev.target.value; renderWordList(); }
+  });
+
+  function handleAct(act, el, ev) {
+    const v = el.dataset.v;
+    hideTip();
+    switch (act) {
+      // lessons
+      case 'step': lessonState.step = +el.dataset.i; renderLesson(); window.scrollTo(0, 0); break;
+      case 'qans': answerQuiz(v); break;
+      case 'qpick': {
+        const qz = lessonState.quiz; const t = +v;
+        if (qz.sel.has(t)) qz.sel.delete(t); else qz.sel.add(t);
+        rerenderWidget(); break;
+      }
+      case 'qwait': answerQuiz('check'); break;
+      case 'qnext': {
+        const qz = lessonState.quiz;
+        Object.assign(qz, { q: MJ.Questions[qz.gen](), answer: null, sel: new Set() });
+        rerenderWidget(); break;
+      }
+      case 'mcq': {
+        const st = lessonState.mcq; st.answer = +v;
+        const ok = +v === MJ.FLOW_MCQ[st.i].answer;
+        if (ok) st.right++;
+        recordStat('flow', ok);
+        rerenderWidget(); break;
+      }
+      case 'mcqnext': { const st = lessonState.mcq; st.i++; st.answer = null; rerenderWidget(); break; }
+      case 'mcqreset': lessonState.mcq = null; rerenderWidget(); break;
+      case 'say': speak(el.dataset.zh, true); break;
+      case 'login': doLogin(false); break;
+      case 'register': doLogin(true); break;
+      case 'syncnow': acct.msg = ''; Store.syncNow(); break;
+      case 'logout':
+        acct.busy = true; renderAccount();
+        Store.logout().finally(() => { acct.busy = false; acct.msg = 'Signed out. Data stays saved in this browser.'; acct.avail = null; renderPrefs(); });
+        break;
+      case 'resetprogress': for (const k of Object.keys(progress)) delete progress[k]; saveProgress(); renderPrefs(); break;
+
+      // play
+      case 'pick': {
+        if (!play.pending || play.pending.kind !== 'turn') {
+          tipForTile(el); return;
+        }
+        const i = +el.dataset.i;
+        if (play.selected === i) {
+          const { tiles, drawn } = myHandTiles();
+          const all = drawn != null ? tiles.concat([drawn]) : tiles;
+          resolvePending({ type: 'discard', tile: all[i] });
+        } else {
+          play.selected = i;
+          const t = +el.dataset.t;
+          if (settings.speak) speak(MJ.tileName(t).zh);
+          renderPlay();
+        }
+        break;
+      }
+      case 'discard': {
+        const { tiles, drawn } = myHandTiles();
+        const all = drawn != null ? tiles.concat([drawn]) : tiles;
+        if (play.selected != null) resolvePending({ type: 'discard', tile: all[play.selected] });
+        break;
+      }
+      case 'hu': resolvePending({ type: 'hu' }); break;
+      case 'angang': resolvePending({ type: 'angang', tile: +v }); break;
+      case 'jiagang': resolvePending({ type: 'jiagang', tile: +v }); break;
+      case 'c-hu': resolvePending({ type: 'hu' }); break;
+      case 'c-gang': resolvePending({ type: 'gang' }); break;
+      case 'c-peng': resolvePending({ type: 'peng' }); break;
+      case 'c-chi': resolvePending({ type: 'chi', pair: play.pending.opts.chi[+v] }); break;
+      case 'c-pass': resolvePending({ type: 'pass' }); break;
+      case 'nexthand': {
+        play.hideResult = false;
+        const r = play.nextHand; play.nextHand = null; if (r) r();
+        break;
+      }
+      case 'closeresult': play.hideResult = true; renderPlay(); break;
+      case 'showresult': play.hideResult = false; renderPlay(); break;
+      case 'newmatch': {
+        if (!play.confirmNew) {
+          play.confirmNew = true; renderPlay();
+          setTimeout(() => { if (play.confirmNew) { play.confirmNew = false; renderPlayIfVisible(); } }, 3000);
+        } else {
+          play.confirmNew = false; startMatch(null);
+        }
+        break;
+      }
+      default: break;
+    }
+  }
+
+  updateChip();
+  route();
+  Store.start();
+})();

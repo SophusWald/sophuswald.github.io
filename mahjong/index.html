@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>麻将学堂</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Learn mahjong (麻将) and its Mandarin vocabulary: lessons, practice and games with a coach.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Noto+Serif+SC:wght@700;900&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#home"><span class="seal" aria-hidden="true">麻</span><b>麻将学堂</b><small>májiàng xuétáng</small></a>
+  <a id="sync-chip" class="sync-chip" href="#prefs" hidden></a>
+  <nav class="nav" aria-label="Main">
+    <a href="#lessons" data-v="lessons"><span>学习</span><small>Lessons</small></a>
+    <a href="#play" data-v="play"><span>对局</span><small>Play</small></a>
+    <a href="#words" data-v="words"><span>词汇</span><small>Words</small></a>
+    <a href="#prefs" data-v="prefs"><span>设置</span><small>Settings</small></a>
+  </nav>
+</header>
+<main id="app"></main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+
+<script src="js/tiles.js"></script>
+<script src="js/rules.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/lessons.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>

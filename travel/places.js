@@ -140,11 +140,11 @@ window.PLACES = [
 
 window.TRIPS = [
   ["Boston", "Marion"],
-  ["Yosemite", "Los Angeles", "San Francisco", "Laguna Beach"],
+  ["Yosemite", "San Francisco", "Los Angeles", "Laguna Beach"],
   ["Tilburg", "The Hague"],
   ["Tilburg", "Utrecht"],
   ["Tilburg", "Rotterdam"],
-  ["Geneva", "Vaduz", "Milan", "Genoa"],
+  ["Geneva", "Vaduz", "Milan", "Genoa", "Geneva"],
   ["Chiang Mai", "Bangkok"],
   { from: "Beijing", stops: ["Beijing", "Kunming", "Jianshui", "Shanghai"] },
   ["Shizuoka", "Izu", "Atami"],
