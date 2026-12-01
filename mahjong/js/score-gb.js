@@ -409,6 +409,7 @@
   MJ.SCORERS.guobiao = scoreGB;
   MJ.FAN_TABLES.guobiao = LIST.map(([key, fan]) => ({ key: 'gb_' + key, fan }));
   MJ.GB_FAN = FAN;
+  MJ.GB_EXCL = EXCL; // for the 番种表 page: what each pattern already includes
   // 国标: everybody pays a base of 8; the discarder (or, on self-draw, everybody) also pays the hand's 番.
   MJ.PAYERS.guobiao = (score, winner, from, selfDraw) => {
     const pay = [0, 0, 0, 0];

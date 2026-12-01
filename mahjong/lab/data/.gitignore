@@ -1,0 +1,3 @@
+# raw self-play data – regenerate with lab/*data.js
+*.jsonl
+*.bin

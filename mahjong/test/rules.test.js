@@ -55,3 +55,16 @@ const t0 = Date.now();
 for (let i = 0; i < 50; i++) MJ.discardOptions(C('1358m2469p147s1357z'.slice(0)), 0, null);
 console.log('perf: 50 discardOptions on messy hand:', Date.now() - t0, 'ms');
 console.log(n, 'tests passed');
+
+// the fast suit-by-suit 向听 must agree with the reference search
+{
+  const R = Math.random; let bad = 0;
+  for (const size of [14, 13, 11, 10, 8, 7, 5, 4, 2]) for (let i = 0; i < 3000; i++) {
+    const w = []; for (let t = 0; t < 34; t++) for (let k = 0; k < 4; k++) w.push(t);
+    const pool = i % 2 ? w.filter((t) => t < 18 || t >= 27) : w;
+    for (let j = pool.length - 1; j > 0; j--) { const r = Math.floor(R() * (j + 1)); [pool[j], pool[r]] = [pool[r], pool[j]]; }
+    const c = MJ.toCounts(pool.slice(0, size)); const ex = Math.floor((14 - size) / 3);
+    if (MJ.shantenRegularSlow(c, ex) !== MJ.shantenRegularFast(c, ex)) bad++;
+  }
+  assert.strictEqual(bad, 0, 'fast shanten mismatches'); console.log('fast 向听 agrees with reference on 27000 hands');
+}

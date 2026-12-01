@@ -79,40 +79,40 @@
   const meldMatches = (m, s) => (s.type === 'chow' ? m.type === 'chi' && Math.min(...m.tiles) === s.tile
     : s.type === 'pung' ? m.type !== 'chi' && m.tiles[0] === s.tile : false);
 
-  const distCache = new Map();
+  const CC = new Int8Array(34), NEED = new Int8Array(34); // scratch buffers (distance is called very often)
   /** Distance of a hand (counts `c` + melds) to route T, like 向听 (0 = ready for it, -1 = done). */
   function distance(T, c, melds, unseen) {
-    if (T.concealed && melds.some((m) => m.type !== 'angang')) return INF;
-    if ((T.shape === 'pairs' || T.shape === 'thirteen' || T.shape === 'knit13') && melds.length) return INF;
-    if (T.shape === 'pungs' && melds.some((m) => m.type === 'chi')) return INF;
-    if (T.filter && melds.some((m) => m.tiles.some((t) => !T.filter[t]))) return INF;
-    const cc = c.slice();
-    if (T.filter) for (let t = 0; t < 34; t++) if (!T.filter[t]) cc[t] = 0;
-    let missing = 0, k = 0;
-    const used = new Set();
-    const need = new Array(34).fill(0);
-    for (const s of T.sets) {
-      const mi = melds.findIndex((m, i) => !used.has(i) && meldMatches(m, s));
-      if (mi >= 0) { used.add(mi); continue; }
-      k++;
-      for (const t of s.tiles) {
-        if (cc[t] > 0) cc[t]--;
-        else { missing++; need[t]++; if (unseen && unseen[t] < need[t]) return INF; }
+    if (melds.length) {
+      if (T.concealed && melds.some((m) => m.type !== 'angang')) return INF;
+      if (T.shape === 'pairs' || T.shape === 'thirteen' || T.shape === 'knit13') return INF;
+      if (T.shape === 'pungs' && melds.some((m) => m.type === 'chi')) return INF;
+      if (T.filter && melds.some((m) => m.tiles.some((t) => !T.filter[t]))) return INF;
+    }
+    const cc = CC;
+    if (T.filter) for (let t = 0; t < 34; t++) cc[t] = T.filter[t] ? c[t] : 0;
+    else for (let t = 0; t < 34; t++) cc[t] = c[t];
+    let missing = 0, k = 0, used = 0;
+    if (T.sets.length) {
+      NEED.fill(0);
+      for (const s of T.sets) {
+        let mi = -1;
+        for (let i = 0; i < melds.length; i++) if (!(used & (1 << i)) && meldMatches(melds[i], s)) { mi = i; break; }
+        if (mi >= 0) { used |= 1 << mi; continue; }
+        k++;
+        for (const t of s.tiles) {
+          if (cc[t] > 0) cc[t]--;
+          else { missing++; NEED[t]++; if (unseen && unseen[t] < NEED[t]) return INF; }
+        }
       }
     }
     const exposed = melds.length + k;
     if (exposed > 4) return INF;
-    const key = T.shape + cc.join('') + exposed;
-    let s = distCache.get(key);
-    if (s === undefined) {
-      if (T.shape === 'pungs') s = MJ.shantenPungs(cc, exposed);
-      else if (T.shape === 'pairs') s = MJ.shantenSevenPairs(cc);
-      else if (T.shape === 'thirteen') s = MJ.shantenThirteen(cc);
-      else if (T.shape === 'knit13') s = MJ.shantenQuanbukao(cc);
-      else s = MJ.shantenRegular(cc, exposed);
-      if (distCache.size > 300000) distCache.clear();
-      distCache.set(key, s);
-    }
+    let s;
+    if (T.shape === 'pungs') s = MJ.shantenPungs(cc, exposed);
+    else if (T.shape === 'pairs') s = MJ.shantenSevenPairs(cc);
+    else if (T.shape === 'thirteen') s = MJ.shantenThirteen(cc);
+    else if (T.shape === 'knit13') s = MJ.shantenQuanbukao(cc);
+    else s = MJ.shantenRegularFast(cc, exposed);
     return missing + s;
   }
 
@@ -137,12 +137,43 @@
     });
   }
 
+  // ---------- expected value of a plan ----------
+  // Chance per round (4 discards) that somebody wins, by round number – measured in self-play (lab/hazard.js).
+  const HAZARD = {"guobiao": [0, 0, 0.0013, 0.0047, 0.0027, 0.0101, 0.0217, 0.0354, 0.049, 0.0666, 0.0876, 0.1102, 0.1209, 0.1477, 0.152, 0.1698, 0.2064, 0.2005, 0.194, 0.2037, 0.2326, 0.2182, 0.0833, 0, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3], "hongkong": [0, 0, 0, 0, 0.004, 0.0047, 0.0074, 0.0088, 0.0185, 0.0174, 0.0283, 0.0445, 0.0443, 0.0439, 0.0677, 0.0753, 0.0824, 0.094, 0.1002, 0.0738, 0.1077, 0.0837, 0.0846, 0.098, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3]};
+  // Points the winner collects for a hand of `fan`, averaged over winning on a discard (75%) and self-draw (25%).
+  function payout(rules, fan) {
+    if (rules.id === 'guobiao') return 0.75 * (fan + 24) + 0.25 * 3 * (fan + 8);
+    if (rules.id === 'hongkong') { const full = MJ.HK_TABLE[Math.max(0, Math.min(rules.maxFan || 10, Math.round(fan)))]; return 0.75 * 2 * full + 0.25 * 3 * full; }
+    return 0.75 * fan + 0.25 * 3 * fan;
+  }
+  /**
+   * Chance to win before somebody else does: `need` more improvements before ready (each round our draw
+   * improves with chance q), then each tile revealed – our draw and, if allowed, three opponent discards –
+   * wins with chance qFinal. Somebody else wins a round with the measured hazard.
+   */
+  function winChance(rules, need, q, qFinal, rounds, round0) {
+    const H = HAZARD[rules.id] || [];
+    const dist = new Float64Array(need + 1);
+    dist[need] = 1;
+    let won = 0;
+    const ronTiles = rules.allowDiscardWin ? 3 : 0;
+    for (let r = 0; r < rounds; r++) {
+      const h = (H[round0 + r] ?? 0.2) * 0.75;
+      for (let k = 0; k <= need; k++) dist[k] *= 1 - h;
+      const pRon = 1 - (1 - qFinal) ** ronTiles;
+      won += dist[0] * pRon; dist[0] *= 1 - pRon;
+      const w = dist[0] * qFinal; won += w; dist[0] -= w;
+      for (let k = 1; k <= need; k++) { const m = dist[k] * q; dist[k] -= m; dist[k - 1] += m; }
+    }
+    return won;
+  }
+
   /**
    * Rank every discard of a 14-tile hand for a minimum-番 rule set.
    * Each entry: {tile, shanten, ukeire, tiles (real 进张), route, routeDist, routeUke, waits?, valid}
    * Order: ready with winning tiles that score enough → nearest route → most tiles for it → plain efficiency.
    */
-  function rank(game, seat) {
+  function rank(game, seat, opt = {}) {
     const p = game.players[seat];
     const c = game.counts(seat);
     const unseen = game.unseenFor(seat);
@@ -163,11 +194,11 @@
       }
       c[o.tile]++;
     }
-    // tiles that bring the route closer, for the closest candidates only
+    // tiles that bring the route closer (for the closest candidates only, or all of them in EV mode)
     const bestD = Math.min(...opts.map((o) => o.routeDist));
     for (const o of opts) {
       o.routeUke = 0;
-      if (o.routeDist !== bestD || !o.route || bestD >= INF) continue;
+      if (!o.route || o.routeDist >= INF || (!opt.ev && !opt.allUke && o.routeDist !== bestD)) continue;
       c[o.tile]--;
       for (let x = 0; x < 34; x++) {
         if (!unseen[x] || c[x] >= 4) continue;
@@ -176,6 +207,29 @@
         c[x]--;
       }
       c[o.tile]++;
+    }
+    if (opt.ev) {
+      // expected value: P(win before someone else) × what the hand pays
+      const pool = unseen.reduce((x, y) => x + y, 0) || 1;
+      const rounds = Math.floor(game.wallCount / 4);
+      const round0 = Math.floor(game.players.reduce((n, q) => n + q.discards.length, 0) / 4);
+      const minFan = game.rules.minFan || 1;
+      const bonus = game.rules.id === 'guobiao' ? 3 : 1; // typical extra 番 on top of a route's guaranteed ones
+      for (const o of opts) {
+        if (o.valid > 0) {
+          const okWaits = o.waits.filter((w) => w.ok && w.count > 0);
+          const fan = okWaits.reduce((x, w) => x + w.count * Math.max(w.ron ?? 0, w.tsumo ?? 0), 0) / Math.max(1, o.valid);
+          o.ev = winChance(game.rules, 0, 0, o.valid / pool, rounds, round0) * payout(game.rules, fan);
+        } else if (o.route && o.routeDist < INF) {
+          const need = Math.max(0, o.routeDist) + (o.shanten === 0 ? 1 : 0); // a dead wait still has to change
+          o.ev = winChance(game.rules, need, Math.max(o.routeUke, 1) / pool, 5 / pool, rounds, round0) * payout(game.rules, o.route.fan + bonus);
+        } else {
+          // no route: a plain hand only rarely reaches the minimum
+          o.ev = 0.25 * winChance(game.rules, Math.max(0, o.shanten), Math.max(o.ukeire, 1) / pool, 5 / pool, rounds, round0) * payout(game.rules, minFan);
+        }
+      }
+      opts.sort((a, b) => b.ev - a.ev || a.shanten - b.shanten || b.ukeire - a.ukeire || MJ.tileKeepValue(c, a.tile) - MJ.tileKeepValue(c, b.tile));
+      return opts;
     }
     opts.sort((a, b) => (b.valid > 0) - (a.valid > 0) || b.valid - a.valid || a.routeDist - b.routeDist ||
       b.routeUke - a.routeUke || a.shanten - b.shanten || b.ukeire - a.ukeire ||
@@ -230,5 +284,5 @@
   /** A route's name as term keys + its 番. */
   const routeName = (T) => T && { keys: T.keys, fan: T.fan };
 
-  MJ.Plan = { INF, targetsFor, distance, routes, rank, waitScores, evaluateClaims, bestDistance, routeName };
+  MJ.Plan = { INF, targetsFor, distance, routes, rank, waitScores, evaluateClaims, bestDistance, routeName, winChance, payout };
 })(typeof window !== 'undefined' ? window : globalThis);

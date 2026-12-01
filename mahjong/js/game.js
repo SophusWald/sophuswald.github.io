@@ -56,8 +56,12 @@
     toJSON() {
       return {
         rules: this.rules.id, dealer: this.dealer, roundWind: this.roundWind,
-        players: this.players.map((p) => ({ hand: p.hand, melds: p.melds, discards: p.discards, seatWind: p.seatWind, lastDrawn: p.lastDrawn })),
-        wall: this.wall, turn: this.turn, lastDiscard: this.lastDiscard,
+        // copies, not references: a snapshot must not change when the game goes on
+        players: this.players.map((p) => ({
+          hand: p.hand.slice(), melds: p.melds.map((m) => ({ ...m, tiles: m.tiles.slice() })), discards: p.discards.map((d) => ({ ...d })),
+          seatWind: p.seatWind, lastDrawn: p.lastDrawn,
+        })),
+        wall: this.wall.slice(), turn: this.turn, lastDiscard: this.lastDiscard && { ...this.lastDiscard },
         eventId: this.eventId, events: this.events.slice(-40),
       };
     }
@@ -187,8 +191,10 @@
 
     discard(seat, tile) {
       const p = this.players[seat];
+      // drawn: the tile thrown was the one just drawn (visible at a real table – a hint about the player's hand)
+      const drawn = p.lastDrawn === tile;
       removeTiles(p.hand, tile);
-      p.discards.push({ tile, claimed: false });
+      p.discards.push({ tile, claimed: false, drawn });
       p.lastDrawn = null;
       this.lastDiscard = { seat, tile };
       this.emit({ type: 'discard', seat, tile });

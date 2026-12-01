@@ -1,5 +1,5 @@
 // Run with: node test/scoring.test.js – Hong Kong and Chinese Official (国标) scoring.
-for (const f of ['tiles', 'rules', 'score-hk', 'score-gb']) require(`../js/${f}.js`);
+for (const f of ['tiles', 'rules', 'score-hk', 'score-gb', 'fan-explain']) require(`../js/${f}.js`);
 const MJ = globalThis.MJ;
 const assert = require('assert');
 
@@ -129,5 +129,13 @@ t('hk pay', () => {
 t('13 orphans shanten', () => assert.strictEqual(MJ.shanten(MJ.toCounts(h('19m19p19s1234567z')), 0, GB), 0));
 t('knitted shanten', () => assert.strictEqual(MJ.shanten(MJ.toCounts(h('147m258p369s555z1z')), 0, GB), 0));
 t('13 orphans waits', () => assert.strictEqual(MJ.waits(MJ.toCounts(h('19m19p19s1234567z')), 0, GB).length, 13));
+
+t('every pattern has a Chinese explanation and English text', () => {
+  for (const [id, rows] of Object.entries(MJ.FAN_TABLES)) for (const r of rows) {
+    assert.ok(MJ.FAN_EXPLAIN[r.key] && MJ.FAN_EXPLAIN[r.key].zh, `${id}: ${r.key} has no Chinese explanation`);
+    assert.ok((MJ.FAN_EXPLAIN[r.key].en || MJ.TERMS[r.key].en), `${id}: ${r.key} has no English text`);
+  }
+  for (const id of Object.keys(MJ.RULESETS)) assert.ok(MJ.FAN_INTRO[id], `${id} has no introduction`);
+});
 
 console.log(n, 'scoring tests passed');

@@ -28,7 +28,7 @@ Security is deliberately simple. PINs are stored hashed, an account locks for 15
   - **港式 Hong Kong:** 3 番 minimum, 10 番 limit, payments from a doubling table (半铳: discarder pays in full, the others half).
   - **国标 Chinese Official (MCR):** all 81 番 except flowers, with the 不计 exclusions and 套算一次 for combined runs/triplets, the special hands (十三幺, 全不靠/七星不靠, 组合龙, 连七对 …) and an 8 番 minimum. Payment: 8 base from everyone, plus the 番 from the discarder (or everyone on 自摸).
 - **教练 Coach:** "think first" by default – you choose, then it reviews; tap 提示 for the suggestion. It shows 向听 and 进张 (which tiles, how many left), what each wait is worth in 番 (and which waits don't reach the minimum), routes to enough 番 (目标) under 港式/国标, warnings when an opponent looks ready (open melds, flush signs) with a danger column, and a review of discards, claims, missed wins and kongs – also for the whole hand on the result screen.
-- **番种表:** every scoring pattern of each rule set, with pinyin, English and audio.
+- **番种表:** one page per rule set with every scoring pattern: name with pinyin and audio, 番, a full explanation in Chinese and in English, and for 国标 what each pattern already includes (不计). Each page starts with an introduction to the system (minimum 番, payment, principles) in both languages.
 - **词汇 Words:** every tile name and term, with pinyin, English and speech.
 - Tap any Chinese word or tile to see the English and hear it spoken.
 
@@ -42,6 +42,8 @@ Security is deliberately simple. PINs are stored hashed, an account locks for 15
 | `js/score-gb.js` | 国标 81 番, exclusions and payments |
 | `js/game.js` | Wall, dealing, turns, claims and priority, kongs, minimum-番 win check, payments, dealer/round rotation |
 | `js/plan.js` | Routes (目标) to enough 番 for 港式/国标: distances, discard ranking, claim evaluation, waits with their 番 |
+| `js/oppmodel.js`, `js/oppmodel-weights.js` | Learned opponent model for the coach and bots: how likely each opponent is ready, deal-in risk per tile (weights from `lab/`) |
+| `js/fan-explain.js` | Chinese and English explanations of every scoring pattern, and an introduction per rule set |
 | `js/ai.js` | Computer players (incl. folding when someone looks ready), danger estimates and the coach |
 | `js/lessons.js` | Lesson content and practice-question generators |
 | `js/lessons-scoring.js` | The 港式 / 国标 lesson tracks, their practice generators and strategy quizzes |

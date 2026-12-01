@@ -1029,17 +1029,23 @@
     const note = low ? `<p class="small">✗ = not enough to win: ${play.game.rules.short.zh} needs ${fanTxt(minFan())}.</p>` : '';
     return `<div class="waits">${items}</div>${note}`;
   }
-  const dangerDot = (d) => `<span class="danger d${d >= 0.6 ? 3 : d >= 0.3 ? 2 : 1}" title="danger ${Math.round(d * 100)}%">${d >= 0.6 ? '危' : d >= 0.3 ? '中' : '安'}</span>`;
+  /** Deal-in chance as a coloured badge: red ≥ 8%, amber ≥ 3%, green below. */
+  const pctTxt = (d) => (d < 0.005 ? '<1%' : `${Math.round(d * 100)}%`);
+  const riskClass = (d) => (d >= 0.08 ? 3 : d >= 0.03 ? 2 : 1);
+  const dangerDot = (d) => `<span class="danger d${riskClass(d)}" title="chance this discard lets somebody win">${pctTxt(d)}</span>`;
 
+  /** Who looks ready, how likely, and the visible signs. */
   function threatsHTML(ths) {
-    const hot = ths.filter((th) => th.level >= 2);
+    const hot = ths.filter((th) => th.level >= 1).sort((a, b) => (b.pReady ?? b.level) - (a.pReady ?? a.level));
     if (!hot.length) return '';
     return hot.map((th) => {
       const why = [];
-      if (th.reasons.includes('melds')) why.push(`${th.melds} open sets`);
-      if (th.flushSuit != null) why.push(`all in ${termHTML(MJ.SUITS[th.flushSuit].zh, MJ.SUITS[th.flushSuit].py, MJ.SUITS[th.flushSuit].en)}: probably 清一色/混一色, so that suit is dangerous`);
+      if (th.melds) why.push(`${th.melds} open set${th.melds > 1 ? 's' : ''}`);
+      if (th.flushSuit != null) why.push(`all in ${termHTML(MJ.SUITS[th.flushSuit].zh, MJ.SUITS[th.flushSuit].py, MJ.SUITS[th.flushSuit].en)} – probably 清一色/混一色, so that suit is dangerous`);
+      if (th.reasons.includes('drawnDiscards')) why.push('keeps throwing away the tile just drawn');
       if (th.reasons.includes('late')) why.push('few tiles left');
-      return `<p class="warn">⚠ ${seatTerm(th.seat)}: ${why.join(', ')}. May be ${term('tingpai')}.</p>`;
+      const how = th.pReady != null ? `about <b>${Math.round(th.pReady * 100)}%</b> likely ${term('tingpai')}` : `may be ${term('tingpai')}`;
+      return `<p class="warn ${th.level >= 2 ? '' : 'soft'}">⚠ ${seatTerm(th.seat)}: ${how}${why.length ? ` (${why.join(', ')})` : ''}.</p>`;
     }).join('');
   }
 
@@ -1076,7 +1082,7 @@
       if (f.defence) return `<li class="good">${term('dapai')} ${tileTerm(f.tile)}: safe play ✓ – you're far from ready and someone looks ${term('tingpai')}.${hinted}</li>`;
       return `<li class="good">${term('dapai')} ${tileTerm(f.tile)}: ${termHTML('好', 'hǎo', 'good')} ✓ ${describe(m)}${hinted}</li>`;
     }
-    const risky = f.risky ? `<br>⚠ Risky too: someone looks ready. Safer: ${tileTerm(f.safest.tile)}.` : '';
+    const risky = f.risky ? `<br>⚠ Risky too: ${tileTerm(f.tile)} had a ${pctTxt(f.mine.danger)} chance to let somebody win; ${tileTerm(f.safest.tile)} only ${pctTxt(f.safest.danger)}.` : '';
     return `<li class="${f.close ? 'ok' : 'bad'}">${term('dapai')} ${tileTerm(f.tile)}: ${describe(m)}.<br>Better: ${f.bestTiles.map(tileTerm).join(' / ')}: ${describe(b)}.${risky}</li>`;
   }
 
@@ -1236,10 +1242,17 @@
     const { tiles, drawn } = myHandTiles();
     const myTurn = play.pending && play.pending.kind === 'turn';
     const hints = revealed() && myTurn && play.advice ? play.advice.bestTiles : [];
-    let handHTML = tiles.map((t, i) => tileHTML(t, { btn: true, size: 'hand', cls: `${play.selected === i ? 'sel' : ''} ${hints.includes(t) ? 'hint' : ''}`, attrs: `data-act="pick" data-i="${i}" ${myTurn ? '' : 'aria-disabled="true"'}` })).join('');
+    // deal-in risk above each tile once the suggestion is shown and somebody is getting close
+    const riskOf = new Map();
+    if (revealed() && myTurn && play.advice && play.advice.kind === 'turn' && play.advice.threats.some((th) => th.level >= 1)) {
+      for (const r of play.advice.ranked) riskOf.set(r.tile, r.danger || 0);
+    }
+    const riskAttrs = (t) => (riskOf.has(t) ? ` data-risk="${pctTxt(riskOf.get(t))}"` : '');
+    const riskCls = (t) => (riskOf.has(t) ? ` risk r${riskClass(riskOf.get(t))}` : '');
+    let handHTML = tiles.map((t, i) => tileHTML(t, { btn: true, size: 'hand', cls: `${play.selected === i ? 'sel' : ''} ${hints.includes(t) ? 'hint' : ''}${riskCls(t)}`, attrs: `data-act="pick" data-i="${i}" ${myTurn ? '' : 'aria-disabled="true"'}${riskAttrs(t)}` })).join('');
     if (drawn != null) {
       const i = tiles.length;
-      handHTML += `<span class="drawn-gap"></span>` + tileHTML(drawn, { btn: true, size: 'hand', cls: `drawn ${play.selected === i ? 'sel' : ''} ${hints.includes(drawn) ? 'hint' : ''}`, attrs: `data-act="pick" data-i="${i}"` });
+      handHTML += `<span class="drawn-gap"></span>` + tileHTML(drawn, { btn: true, size: 'hand', cls: `drawn ${play.selected === i ? 'sel' : ''} ${hints.includes(drawn) ? 'hint' : ''}${riskCls(drawn)}`, attrs: `data-act="pick" data-i="${i}"${riskAttrs(drawn)}` });
     }
     const myTurnNow = g.turn === 0 && !play.result;
     const bubble = play.bubbles[0];
@@ -1274,10 +1287,9 @@
     play.animated = g.eventId;
   }
 
-  // ---------------- 番 reference ----------------
+  // ---------------- 番 reference: one page per scoring system, Chinese + English ----------------
   function renderFans(arg) {
     const id = MJ.RULESETS[arg] ? arg : settings.rules;
-    const r = rulesOf(id);
     const rows = MJ.FAN_TABLES[id] || [];
     const groups = [];
     for (const row of rows) {
@@ -1285,17 +1297,33 @@
       if (!g || g.fan !== row.fan) groups.push(g = { fan: row.fan, rows: [] });
       g.rows.push(row);
     }
-    const pay = id === 'guobiao' ? 'Payment: everybody pays a base of 8 (底分); the discarder – or everybody, on 自摸 – also pays the hand\'s 番. Patterns that another pattern already includes are not counted twice (不计).'
-      : id === 'hongkong' ? `Payment: the 番 are looked up in a table (${[3, 4, 5, 6, 7, 8, 9, 10].map((f) => `${f}→${MJ.HK_TABLE[f]}`).join(', ')}). The discarder pays in full and the other two pay half; on 自摸 everybody pays in full.`
-        : 'Payment: the discarder pays the total 番; on 自摸 everybody pays it.';
+    const intro = (MJ.FAN_INTRO || {})[id] || { zh: '', en: '' };
+    const shortEn = (k) => esc((MJ.TERMS[k].en || '').split(' – ')[0]);
+    const card = (row) => {
+      const t = MJ.TERMS[row.key];
+      const ex = (MJ.FAN_EXPLAIN || {})[row.key] || {};
+      const excl = id === 'guobiao' ? (MJ.GB_EXCL || {})[row.key.slice(3)] || [] : [];
+      const fanLabel = id === 'hongkong' && row.fan >= 10 ? term('baopeng') : `<b>${row.fan}</b> 番`;
+      return `<article class="fan-card" id="fan-${row.key}">
+        <header><span class="fc-name"><ruby>${t.zh}<rt>${t.py}</rt></ruby></span><span class="fc-fan">${fanLabel}</span>
+          <button type="button" class="say" data-act="say" data-zh="${esc(t.zh)}" aria-label="Say ${esc(t.zh)}">${SPEAKER}</button></header>
+        <p class="fc-zh" lang="zh-CN">${rich(ex.zh || '')}</p>
+        <p class="fc-en">${esc(ex.en || t.en)}</p>
+        ${excl.length ? `<p class="fc-excl">${term('buji')}：${excl.map((k) => MJ.TERMS['gb_' + k] ? term('gb_' + k) : k).join('、<wbr>')}<br><span class="muted">Not also counted: ${excl.map((k) => MJ.TERMS['gb_' + k] ? shortEn('gb_' + k) : k).join(', ')}</span></p>` : ''}
+      </article>`;
+    };
     app.innerHTML = `
       <h1 class="page-title">${termHTML('番种表', 'fānzhǒng biǎo', 'table of scoring patterns')} <span class="sub">Scoring patterns</span></h1>
       <nav class="tabs" aria-label="Rules">${Object.values(MJ.RULESETS).map((x) => `<a class="tab ${x.id === id ? 'on' : ''}" href="#fans-${x.id}">${btnLabel(x.short.zh, x.short.py, x.short.en)}</a>`).join('')}</nav>
-      <p>${esc(r.about)}</p>
-      <p class="small">${pay}</p>
-      ${groups.map((g) => `<h2 class="fan-group">${g.fan >= 10 && id === 'hongkong' ? termHTML('爆棚', 'bàopéng', 'limit hand') : fanTxt(g.fan)}</h2>
-        <ul class="words fans">${g.rows.map((row) => { const t = MJ.TERMS[row.key]; return `<li class="word"><span class="w-zh">${t.zh}</span><span class="w-py">${t.py}</span><span class="w-en">${esc(t.en)}</span><button type="button" class="say" data-act="say" data-zh="${esc(t.zh)}" aria-label="Say ${esc(t.zh)}">${SPEAKER}</button></li>`; }).join('')}</ul>`).join('')}`;
+      <section class="fan-intro">
+        <div class="fi-zh" lang="zh-CN">${rich(intro.zh)}</div>
+        <div class="fi-en">${intro.en}</div>
+      </section>
+      <nav class="fan-toc" aria-label="Jump to">${groups.map((g) => `<a href="#fans-${id}" data-act="fanjump" data-v="fg-${g.fan}">${id === 'hongkong' && g.fan >= 10 ? '爆棚' : g.fan + ' 番'}</a>`).join('')}</nav>
+      ${groups.map((g) => `<h2 class="fan-group" id="fg-${g.fan}">${id === 'hongkong' && g.fan >= 10 ? `${term('baopeng')} <span class="sub">limit hands</span>` : `${g.fan} 番`} <span class="muted">· ${g.rows.length}</span></h2>
+        <div class="fan-cards">${g.rows.map(card).join('')}</div>`).join('')}`;
   }
+
 
   // ---------------- global events ----------------
   document.addEventListener('click', (ev) => {
@@ -1412,6 +1440,7 @@
         break;
       }
       case 'hint': play.hint = true; renderPlay(); break;
+      case 'fanjump': { ev.preventDefault(); const el = document.getElementById(v); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); break; }
       case 'userules': {
         settings.rules = v; saveSettings();
         if (play.match && play.match.rules.id !== v) { play.confirmNew = false; startMatch(null); }

@@ -29,8 +29,8 @@
   }
 
   /** Discards ranked for this rule set: efficiency for basic rules, routes to enough 番 otherwise. */
-  function rankDiscards(game, seat, withWaits = false) {
-    if (needsValue(game.rules)) return MJ.Plan.rank(game, seat);
+  function rankDiscards(game, seat, withWaits = false, planOpt = {}) {
+    if (needsValue(game.rules)) return MJ.Plan.rank(game, seat, planOpt);
     const ranked = bestDiscards(game, seat);
     if (!withWaits) return ranked;
     const c = game.counts(seat);
@@ -54,9 +54,12 @@
   // ---------------- defence ----------------
   /**
    * What the table shows about each opponent of `seat` (visible information only – no peeking).
+   * pReady: the learned opponent model's chance that they are ready (null if no model for these rules).
    * level 0 = nothing special, 1 = getting close, 2 = probably ready (听牌).
+   * reasons: visible signs for the explanation (open sets, one-suit melds, late in the hand).
    */
-  function threats(game, seat) {
+  function threats(game, seat, useModel = true) {
+    const model = useModel && MJ.OppModel && MJ.OppModel.available(game.rules);
     const out = [];
     for (let s = 0; s < 4; s++) {
       if (s === seat) continue;
@@ -75,12 +78,19 @@
         }
       }
       if (game.wallCount < 16 && level < 2) { level++; reasons.push('late'); }
-      out.push({ seat: s, level, reasons, flushSuit, melds: n });
+      const recent = q.discards.slice(-4);
+      if (recent.length >= 3 && recent.every((d) => d.drawn)) reasons.push('drawnDiscards');
+      let pReady = null;
+      if (model) {
+        pReady = MJ.OppModel.pReady(game, seat, s);
+        level = pReady >= 0.45 ? 2 : pReady >= 0.2 ? 1 : 0;
+      }
+      out.push({ seat: s, level, reasons, flushSuit, melds: n, pReady });
     }
     return out;
   }
 
-  /** How dangerous discarding `t` is for `seat` against one opponent (0 = safe … 1 = very dangerous). */
+  /** Rules-of-thumb danger of discarding `t` against one opponent (used when there is no trained model). */
   function dangerAgainst(game, seat, t, th, unseen) {
     const q = game.players[th.seat];
     if (q.discards.some((d) => d.tile === t)) return 0.15; // they let it go before (no furiten in Chinese rules, but still unlikely)
@@ -96,11 +106,17 @@
       else if (t < 27) d *= 0.3;
       else d = Math.min(1, d * 1.2);
     }
-    return d;
+    return d * 0.15; // on roughly the same scale as a probability
   }
 
-  /** Overall danger of discarding `t`, weighted by how threatening each opponent looks. */
+  /**
+   * Danger of discarding `t`: with a trained model, the chance (0–1) that it lets somebody win;
+   * otherwise a rough rules-of-thumb score on a similar scale.
+   */
   function danger(game, seat, t, ths = threats(game, seat), unseen = game.unseenFor(seat)) {
+    if (ths.length && ths[0].pReady != null) {
+      return MJ.OppModel.risk(game, seat, t, ths.map((th) => th.pReady), unseen).pDealIn;
+    }
     let worst = 0;
     for (const th of ths) if (th.level) worst = Math.max(worst, dangerAgainst(game, seat, t, th, unseen) * (th.level === 2 ? 1 : 0.6));
     return worst;
@@ -130,6 +146,9 @@
   /** Evaluate each possible claim. Returns [{type, pair?, before, after, good, value}] */
   function evaluateClaims(game, seat, tile, opts) {
     if (needsValue(game.rules)) return MJ.Plan.evaluateClaims(game, seat, tile, opts);
+    return evaluateClaimsPlain(game, seat, tile, opts);
+  }
+  function evaluateClaimsPlain(game, seat, tile, opts) {
     const p = game.players[seat];
     const c = game.counts(seat);
     const exposed = p.melds.length;
@@ -182,28 +201,52 @@
     return true;
   }
 
-  const AI = {
-    async turn(game, seat, opts) {
-      if (opts.canHu) return { type: 'hu' };
-      const ranked = rankDiscards(game, seat);
-      const bestS = Math.min(...ranked.map((r) => r.shanten));
-      for (const t of opts.angang) if (kongIsGood(game, seat, 'angang', t, bestS, ranked)) return { type: 'angang', tile: t };
-      for (const t of opts.jiagang) if (kongIsGood(game, seat, 'jiagang', t, bestS, ranked)) return { type: 'jiagang', tile: t };
-      const ths = threats(game, seat);
-      if (shouldFold(game, seat, ranked, ths)) {
-        const unseen = game.unseenFor(seat);
-        let best = ranked[0], bestD = 2;
-        for (const r of ranked) { const d = danger(game, seat, r.tile, ths, unseen); if (d < bestD - 1e-9) { bestD = d; best = r; } }
-        return { type: 'discard', tile: best.tile };
-      }
-      return { type: 'discard', tile: ranked[0].tile };
-    },
+  /**
+   * A computer player. Options (all on by default) let the test bench in lab/ compare variants:
+   *   fold   – give up and play safe when far from ready while someone looks ready
+   *   value  – under minimum-番 rules, plan routes to enough 番 (off = plain efficiency)
+   *   claim  – take discards (chi/peng/gang) when it helps
+   *   kong   – declare concealed / added kongs when they don't hurt
+   */
+  function makeAI(cfg = {}) {
+    // ev: rank discards by expected value (chance to win in time × what the hand pays) instead of route distance
+    // rankFn: a custom discard ranking (game, seat) → ranked list, e.g. a learned value model (lab/)
+    // model: use the learned opponent model for threats / danger (false = the old rules of thumb)
+    const o = { fold: true, value: true, claim: true, kong: true, ev: false, rankFn: null, model: true, ...cfg };
+    const rank = (game, seat) => (o.rankFn ? o.rankFn(game, seat) : o.value ? rankDiscards(game, seat, false, { ev: o.ev }) : bestDiscards(game, seat));
+    return {
+      name: cfg.name || 'heuristic',
+      async turn(game, seat, opts) {
+        if (opts.canHu) return { type: 'hu' };
+        const ranked = rank(game, seat);
+        const bestS = Math.min(...ranked.map((r) => r.shanten));
+        if (o.kong) {
+          for (const t of opts.angang) if (kongIsGood(game, seat, 'angang', t, bestS, o.value ? ranked : null)) return { type: 'angang', tile: t };
+          for (const t of opts.jiagang) if (kongIsGood(game, seat, 'jiagang', t, bestS, o.value ? ranked : null)) return { type: 'jiagang', tile: t };
+        }
+        if (o.fold) {
+          const ths = threats(game, seat, o.model);
+          if (shouldFold(game, seat, ranked, ths)) {
+            const unseen = game.unseenFor(seat);
+            let best = ranked[0], bestD = 2;
+            for (const r of ranked) { const d = danger(game, seat, r.tile, ths, unseen); if (d < bestD - 1e-9) { bestD = d; best = r; } }
+            return { type: 'discard', tile: best.tile };
+          }
+        }
+        return { type: 'discard', tile: ranked[0].tile };
+      },
 
-    async claim(game, seat, tile, from, opts) {
-      const rec = recommendClaim(evaluateClaims(game, seat, tile, opts));
-      return rec.type === 'pass' ? { type: 'pass' } : { type: rec.type, pair: rec.pair };
-    },
-  };
+      async claim(game, seat, tile, from, opts) {
+        if (opts.hu) return { type: 'hu' };
+        if (!o.claim) return { type: 'pass' };
+        const evals = o.value || !needsValue(game.rules) ? evaluateClaims(game, seat, tile, opts)
+          : evaluateClaimsPlain(game, seat, tile, opts);
+        const rec = recommendClaim(evals);
+        return rec.type === 'pass' ? { type: 'pass' } : { type: rec.type, pair: rec.pair };
+      },
+    };
+  }
+  const AI = makeAI();
 
   // ---------------- Coach ----------------
   const Coach = {
@@ -265,17 +308,18 @@
       if (!mine) return null;
       const base = { kind: 'discard', tile, mine, best, bestTiles: advice.bestTiles };
       // playing safe when the coach would fold counts as correct
-      if (advice.fold && mine.danger <= advice.safest.danger + 0.05) return { ...base, ok: true, defence: true };
+      if (advice.fold && mine.danger <= advice.safest.danger + 0.01) return { ...base, ok: true, defence: true };
       if (advice.tiedTiles.includes(tile)) return { ...base, ok: true };
       const close = mine.shanten === best.shanten && (best.routeDist != null
         ? mine.routeDist === best.routeDist && (mine.valid > 0) === (best.valid > 0)
         : mine.ukeire >= best.ukeire * 0.85);
-      const risky = advice.threats.some((th) => th.level >= 2) && mine.danger >= 0.6 && advice.safest.danger < 0.3;
+      const risky = advice.threats.some((th) => th.level >= 1) && mine.danger >= 0.06 && advice.safest.danger <= mine.danger / 3;
       return { ...base, ok: false, close, risky, safest: advice.safest };
     },
   };
 
   MJ.AI = AI;
+  MJ.makeAI = makeAI;
   MJ.Coach = Coach;
   MJ.Danger = { threats, danger, shouldFold };
   MJ.rankDiscards = rankDiscards;

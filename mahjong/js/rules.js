@@ -79,7 +79,7 @@
       if (missing - 1 >= best) continue;
       const rest = c.slice();
       for (const t of k) if (rest[t]) rest[t]--;
-      best = Math.min(best, missing + shantenRegular(rest, exposed + 3));
+      best = Math.min(best, missing + shantenRegularFast(rest, exposed + 3));
     }
     return best;
   }
@@ -112,7 +112,8 @@
   // ---------- 向听 (shanten) ----------
   const cache = new Map();
 
-  function shantenRegular(c, exposedMelds) {
+  /** Reference implementation (one search over the whole hand). Kept to test shantenRegularFast against. */
+  function shantenRegularSlow(c, exposedMelds) {
     let best = 8;
     const work = c.slice();
     function dfs(i, m, t, p) {
@@ -154,6 +155,66 @@
     return best;
   }
 
+  // ---------- fast 向听: analyse each suit once, then combine ----------
+  // A "front" lists the best (sets m, partial sets t, head pair p) combinations a group of tiles can make,
+  // keeping only combinations that are not beaten in every respect. Suits are cached by their 9 counts.
+  const frontCache = new Map();
+  function prune(list) {
+    // remove duplicates first (there can be thousands), then combinations beaten in every respect
+    const seen = new Set(), uniq = [];
+    for (const a of list) { const k = a.m * 100 + a.t * 2 + a.p; if (!seen.has(k)) { seen.add(k); uniq.push(a); } }
+    return uniq.filter((a) => !uniq.some((b) => b !== a && b.p === a.p && b.m >= a.m && b.t >= a.t && (b.m > a.m || b.t > a.t)));
+  }
+  /** Front of one suit (counts c[from..from+len), `seq` = runs allowed) – same moves as shantenRegular's search.
+   *  Returned as a flat array [m, t, p, m, t, p, …]; cached by a base-5 number of the counts. */
+  function suitFront(c, from, len, seq) {
+    let key = seq ? 0 : 1;
+    for (let i = from + len - 1; i >= from; i--) key = key * 5 + c[i];
+    key = key * 2 + (seq ? 1 : 0);
+    const hit = frontCache.get(key);
+    if (hit) return hit;
+    const w = c.slice(from, from + len);
+    const found = [];
+    const n = len;
+    (function dfs(i, m, t, p) {
+      while (i < n && w[i] === 0) i++;
+      if (i >= n) { found.push({ m, t, p }); return; }
+      if (w[i] >= 3) { w[i] -= 3; dfs(i, m + 1, t, p); w[i] += 3; }
+      if (seq && i <= 6 && w[i + 1] && w[i + 2]) { w[i]--; w[i + 1]--; w[i + 2]--; dfs(i, m + 1, t, p); w[i]++; w[i + 1]++; w[i + 2]++; }
+      if (!p && w[i] >= 2) { w[i] -= 2; dfs(i, m, t, 1); w[i] += 2; }
+      if (w[i] >= 2) { w[i] -= 2; dfs(i, m, t + 1, p); w[i] += 2; }
+      if (seq && i <= 7 && w[i + 1]) { w[i]--; w[i + 1]--; dfs(i, m, t + 1, p); w[i]++; w[i + 1]++; }
+      if (seq && i <= 6 && w[i + 2]) { w[i]--; w[i + 2]--; dfs(i, m, t + 1, p); w[i]++; w[i + 2]++; }
+      w[i]--; dfs(i, m, t, p); w[i]++;
+    })(0, 0, 0, 0);
+    const front = prune(found).flatMap((x) => [x.m, x.t, x.p]);
+    if (frontCache.size > 2000000) frontCache.clear();
+    frontCache.set(key, front);
+    return front;
+  }
+  /** Same result as shantenRegular, much faster: each suit is analysed once and cached, then combined. */
+  function shantenRegularFast(c, exposedMelds = 0) {
+    const A = suitFront(c, 0, 9, true), B = suitFront(c, 9, 9, true), C = suitFront(c, 18, 9, true), D = suitFront(c, 27, 7, false);
+    let best = 8;
+    for (let a = 0; a < A.length; a += 3) for (let b = 0; b < B.length; b += 3) {
+      const pab = A[a + 2] + B[b + 2]; if (pab > 1) continue;
+      const mab = A[a] + B[b], tab = A[a + 1] + B[b + 1];
+      for (let k = 0; k < C.length; k += 3) {
+        const pc = pab + C[k + 2]; if (pc > 1) continue;
+        const mc = mab + C[k], tc = tab + C[k + 1];
+        for (let d = 0; d < D.length; d += 3) {
+          const p = pc + D[d + 2]; if (p > 1) continue;
+          const mm = mc + D[d] + exposedMelds;
+          let tt = tc + D[d + 1];
+          if (mm + tt > 4) tt = 4 - mm;
+          const s = 8 - 2 * mm - tt - p;
+          if (s < best) best = s;
+        }
+      }
+    }
+    return best;
+  }
+
   function shantenSevenPairs(c) {
     let pairs = 0, kinds = 0;
     for (let t = 0; t < 34; t++) {
@@ -166,21 +227,20 @@
   /** Shanten of the concealed tiles `c` (counts) given `exposedMelds` already on the table.
    *  -1 = complete winning hand, 0 = 听牌 (ready), 1+ = tiles away from ready. */
   function shanten(c, exposedMelds = 0, rules = RULESETS.basic) {
-    const key = c.join('') + '|' + exposedMelds + rules.id;
-    const hit = cache.get(key);
-    if (hit !== undefined) return hit;
-    let s = shantenRegular(c, exposedMelds);
-    const n = sumCounts(c);
+    // no cache: the suit-by-suit calculation is faster than building a cache key
+    let s = shantenRegularFast(c, exposedMelds);
+    if (!rules.sevenPairs && !rules.thirteenOrphans && !rules.knitted) return s;
+    let n = 0;
+    for (let t = 0; t < 34; t++) n += c[t];
     if (exposedMelds === 0 && n >= 13) {
       if (rules.sevenPairs) s = Math.min(s, shantenSevenPairs(c));
       if (rules.thirteenOrphans) s = Math.min(s, shantenThirteen(c));
       if (rules.knitted) s = Math.min(s, shantenQuanbukao(c));
     }
     if (rules.knitted && n >= 10) s = shantenZuhelong(c, exposedMelds, s);
-    if (cache.size > 200000) cache.clear();
-    cache.set(key, s);
     return s;
   }
+
 
   const isWinningCounts = (c, exposedMelds = 0, rules = RULESETS.basic) => shanten(c, exposedMelds, rules) === -1;
 
@@ -474,7 +534,7 @@
   Object.assign(MJ, {
     RULESETS, FAN, toCounts, fromCounts, sumCounts, shanten, isWinningCounts, waits, ukeire,
     discardOptions, tileKeepValue, decompositions, isSevenPairs, scoreHand, candidateTiles,
-    shantenRegular, shantenSevenPairs, shantenThirteen, shantenQuanbukao, shantenZuhelong, shantenPungs,
+    shantenRegular: shantenRegularFast, shantenRegularFast, shantenRegularSlow, shantenSevenPairs, shantenThirteen, shantenQuanbukao, shantenZuhelong, shantenPungs,
     YAOJIU, KNITS, KNIT_PERMS, isThirteen, isQuanbukao, winForms, meldSet,
     SCORERS, FAN_TABLES, PAYERS, score, payments,
   });

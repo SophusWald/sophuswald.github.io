@@ -1,5 +1,5 @@
 // Run with: node test/sim.test.js [hands] [basic|hongkong|guobiao]  – plays many AI-only hands and checks invariants.
-for (const f of ['tiles', 'rules', 'score-hk', 'score-gb', 'game', 'plan', 'ai']) require(`../js/${f}.js`);
+for (const f of ['tiles', 'rules', 'score-hk', 'score-gb', 'game', 'plan', 'oppmodel-weights', 'oppmodel', 'ai']) require(`../js/${f}.js`);
 const MJ = globalThis.MJ;
 const assert = require('assert');
 

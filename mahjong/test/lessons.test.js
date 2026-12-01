@@ -1,5 +1,5 @@
 // Run with: node test/lessons.test.js – exercises every practice-question generator and checks the scoring lessons.
-for (const f of ['tiles', 'rules', 'score-hk', 'score-gb', 'game', 'plan', 'ai', 'lessons', 'lessons-scoring']) require(`../js/${f}.js`);
+for (const f of ['tiles', 'rules', 'score-hk', 'score-gb', 'game', 'plan', 'oppmodel-weights', 'oppmodel', 'ai', 'lessons', 'lessons-scoring']) require(`../js/${f}.js`);
 const MJ = globalThis.MJ;
 const assert = require('assert');
 
