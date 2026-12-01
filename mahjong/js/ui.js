@@ -177,18 +177,36 @@
   }
 
   // ---------------- lessons ----------------
+  const LESSON_GROUPS = [
+    { id: 'basics', zh: termHTML('基础', 'jīchǔ', 'basics'), en: 'The basics', intro: 'Tiles, hands and how a game goes. Basic scoring: every complete hand wins.' },
+    { id: 'hongkong', zh: term('gangshi'), en: 'Hong Kong scoring', intro: 'You need 3 番 to win and points double as the 番 go up. Three levels – play a few games with these rules between them.' },
+    { id: 'guobiao', zh: term('guobiao'), en: 'Chinese Official scoring', intro: 'The competition rules: 81 patterns, 8 番 to win, everything adds up. Three levels – play a few games with these rules between them.' },
+    { id: 'preview', zh: termHTML('预告', 'yùgào', 'coming next'), en: 'Coming next', intro: '' },
+  ];
+  const LEVEL_TERM = { 1: 'rumen', 2: 'jinjie', 3: 'gaoji' };
+  const levelChip = (l) => (l.level ? `<span class="level-chip lv${l.level}">${term(LEVEL_TERM[l.level])}</span>` : '');
+
   function renderLessons() {
+    const num = new Map(MJ.LESSONS.map((l, i) => [l.id, i + 1]));
     app.innerHTML = `
       <h1 class="page-title">${term('xuexi')} <span class="sub">Lessons</span></h1>
-      <ol class="lesson-list">
-        ${MJ.LESSONS.map((l, i) => `
-          <li><a class="lesson-item ${progress[l.id] ? 'done' : ''}" href="#lesson-${l.id}">
-            <span class="li-num">${i + 1}</span>
-            <span class="li-zh"><ruby>${l.zh}<rt>${l.py}</rt></ruby></span>
-            <span class="li-en">${l.en}</span>
-            <span class="li-state">${progress[l.id] ? 'Done' : l.steps.length + ' steps'}</span>
-          </a></li>`).join('')}
-      </ol>`;
+      ${LESSON_GROUPS.map((g) => {
+        const ls = MJ.LESSONS.filter((l) => (l.group || 'basics') === g.id);
+        if (!ls.length) return '';
+        const rulesBtn = MJ.RULESETS[g.id] ? `<button type="button" class="btn small-btn ghost" data-act="userules" data-v="${g.id}">Play with these rules →</button>` : '';
+        return `<section class="lesson-group">
+          <h2 class="lg-title">${g.zh} <span class="sub">${g.en}</span></h2>
+          ${g.intro ? `<p class="small">${esc(g.intro)}</p>` : ''}
+          <ol class="lesson-list">
+          ${ls.map((l) => `
+            <li><a class="lesson-item ${progress[l.id] ? 'done' : ''}" href="#lesson-${l.id}">
+              <span class="li-num">${num.get(l.id)}</span>
+              <span class="li-zh"><ruby>${l.zh}<rt>${l.py}</rt></ruby></span>
+              <span class="li-en">${l.en} ${levelChip(l)}</span>
+              <span class="li-state">${progress[l.id] ? 'Done' : l.steps.length + ' steps'}</span>
+            </a></li>`).join('')}
+          </ol>${rulesBtn}</section>`;
+      }).join('')}`;
   }
 
   const lessonState = { id: null, step: 0, quiz: null, mcq: null };
@@ -209,14 +227,16 @@
     app.innerHTML = `
       <div class="lesson">
         <a class="back" href="#lessons">← All lessons</a>
-        <h1 class="page-title"><ruby>${lesson.zh}<rt>${lesson.py}</rt></ruby> <span class="sub">${lesson.en}</span></h1>
+        <h1 class="page-title"><ruby>${lesson.zh}<rt>${lesson.py}</rt></ruby> <span class="sub">${lesson.en}</span> ${levelChip(lesson)}</h1>
         <nav class="steps" aria-label="Steps">
           ${lesson.steps.map((s, i) => `<button type="button" class="step ${i === lessonState.step ? 'on' : ''} ${i < lessonState.step ? 'seen' : ''}" data-act="step" data-i="${i}">${s.title}</button>`).join('')}
         </nav>
         <article class="step-body">
           <h2>${step.title}</h2>
           ${rich(step.body)}
+          ${step.examples ? examplesHTML(step.examples) : ''}
           ${step.widget ? `<div id="widget" class="widget">${widgetHTML(step.widget)}</div>` : ''}
+          ${last && lesson.rules && MJ.RULESETS[lesson.rules] ? `<p class="small">Try it out: <button type="button" class="btn small-btn ghost" data-act="userules" data-v="${lesson.rules}">Play a game with ${lesson.rules === 'hongkong' ? '港式' : '国标'} rules →</button></p>` : ''}
         </article>
         <div class="step-nav">
           ${lessonState.step > 0 ? `<button type="button" class="btn ghost" data-act="step" data-i="${lessonState.step - 1}">← Back</button>` : '<span></span>'}
@@ -234,17 +254,23 @@
         return `<figure>${tileHTML(t, { size: 'lg', label: false })}<figcaption><b>${n.zh}</b><span>${n.py}</span><small>${esc(n.en)}</small></figcaption></figure>`;
       }).join('')}</div>`;
     }
+    if (w.type === 'fantable' && w.rules) {
+      const rs = MJ.RULESETS[w.rules];
+      const rows = MJ.FAN_TABLES[w.rules].map((r) => `<tr><td>${term(r.key)}</td><td class="num">${rs.maxFan && r.fan >= rs.maxFan ? term('baopeng') : r.fan}</td><td class="en-col">${esc(MJ.TERMS[r.key].en)}</td></tr>`).join('');
+      return `<div class="table-wrap"><table class="fan-table"><thead><tr><th>Pattern</th><th class="num">${term('fan')}</th><th class="en-col">Meaning</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
     if (w.type === 'fantable') {
       const rows = Object.entries(MJ.FAN).map(([k, v]) => `<tr><td>${term(k)}</td><td class="num">${v}</td><td class="en-col">${esc(MJ.TERMS[k].en)}</td></tr>`).join('');
       return `<div class="table-wrap"><table class="fan-table"><thead><tr><th>Pattern</th><th class="num">${term('fan')}</th><th class="en-col">Meaning</th></tr></thead><tbody>${rows}</tbody></table></div>
         <p class="small">${term('minggang')}, ${term('angang')} and ${term('jianke')} count once per set.</p>`;
     }
     if (w.type === 'quiz') {
-      if (!lessonState.quiz || lessonState.quiz.gen !== w.gen) lessonState.quiz = { gen: w.gen, q: MJ.Questions[w.gen](), answer: null, right: 0, total: 0, sel: new Set() };
+      const key = w.gen + (w.level || '');
+      if (!lessonState.quiz || lessonState.quiz.gen !== key) lessonState.quiz = { gen: key, fn: w.gen, level: w.level, q: MJ.Questions[w.gen](w.level), answer: null, right: 0, total: 0, sel: new Set() };
       return quizHTML(lessonState.quiz);
     }
     if (w.type === 'mcq') {
-      if (!lessonState.mcq) lessonState.mcq = { i: 0, answer: null, right: 0 };
+      if (!lessonState.mcq || lessonState.mcq.set !== (w.set || 'flow')) lessonState.mcq = { set: w.set || 'flow', i: 0, answer: null, right: 0 };
       return mcqHTML(lessonState.mcq);
     }
     return '';
@@ -403,8 +429,61 @@
       if (answered) html += verdict(+qz.answer === q.answer, '') + fanList(q.score);
     }
 
+    if (q.type === 'enough' || q.type === 'rscore') {
+      const rules = MJ.RULESETS[q.rules];
+      html += situationHTML(q) + '<div class="choices">';
+      const opts = q.type === 'enough'
+        ? [['yes', btnLabel('够', 'gòu', `enough – ${rules.minFan}+ 番, you can win`), q.answer], ['no', btnLabel('不够', 'bú gòu', 'not enough'), !q.answer]]
+        : q.choices.map((v) => [String(v), btnLabel(v + ' 番', v + ' fān'), v === q.answer]);
+      html += opts.map(([v, lab, right]) => {
+        const st = answered ? (right ? 'right' : v === String(qz.answer) ? 'wrong' : '') : '';
+        return `<button type="button" class="choice ${st}" data-act="qans" data-v="${v}" ${answered ? 'disabled' : ''}>${lab}</button>`;
+      }).join('') + '</div>';
+      if (answered) {
+        const ok = q.type === 'enough' ? (qz.answer === 'yes') === q.answer : +qz.answer === q.answer;
+        html += verdict(ok, q.type === 'enough' ? `${q.score.fan} 番 – ${q.score.ok ? 'enough to win.' : `${rules.short.zh} needs ${rules.minFan}.`}` : '');
+        html += groupsHTML(decompositionGroups(q.score, q.concealed), q.win) + fanList(q.score);
+      }
+    }
+
     html += `<div class="quiz-foot">${scoreLine(qz)}${answered ? nextBtn : ''}</div>`;
     return html;
+  }
+
+  /** A winning situation: rules, how it was won, winds, winning tile, hand and open melds. */
+  function situationHTML(q) {
+    const W = ['东', '南', '西', '北'];
+    const rules = MJ.RULESETS[q.rules];
+    let marked = false;
+    const hand = q.concealed.slice().sort((a, b) => a - b).map((t) => {
+      const cls = !marked && t === q.win ? 'win' : '';
+      if (cls) marked = true;
+      return tileHTML(t, { size: 'md', cls });
+    }).join('');
+    const meldGroups = q.melds.map((m) => ({ tiles: m.tiles, open: true, label: term(m.type) }));
+    return `<div class="ctx-chips">
+        <span class="chip">${termHTML(rules.short.zh, rules.short.py, rules.en)}</span>
+        <span class="chip">${q.selfDraw ? term('zimo') : term('dianpao')}</span>
+        <span class="chip">${term('menfeng')} ${W[q.seatWind]}</span>
+        <span class="chip">${term('quanfeng')} ${W[q.roundWind]}</span>
+        <span class="chip">${termHTML('和张', 'hú zhāng', 'winning tile')} ${tileHTML(q.win, { size: 'xs', label: false })}</span>
+      </div>
+      <div class="q-tiles hand-row">${hand}${q.melds.length ? `<span class="meld-sep"></span>${groupsHTML(meldGroups)}` : ''}</div>`;
+  }
+
+  /** Lesson examples, scored live by the engine: "花龙 8 + 门前清 2 = 10 番 ✓". */
+  function examplesHTML(list) {
+    return `<div class="examples">${list.map((ex) => {
+      const r = MJ.scoreExample(ex);
+      const sc = r.score;
+      const q = { rules: ex.rules, concealed: r.concealed, melds: r.melds, win: r.win, selfDraw: !!ex.zimo, seatWind: ex.seat || 0, roundWind: ex.round || 0 };
+      const sum = sc.items.reduce((a, b) => a + b.fan, 0);
+      const line = sc.items.map((it) => `${term(it.key)}${it.count > 1 ? ` ×${it.count}` : ''} ${it.fan}`).join(' + ');
+      const capped = sum > sc.fan ? ` → ${term('baopeng')}` : '';
+      const verdictTxt = sc.ok ? '<span class="ok-mark">✓ can win</span>' : `<span class="no-mark">✗ needs ${r.rules.minFan}</span>`;
+      return `<figure class="example">${situationHTML(q)}
+        <figcaption><p class="fan-line">${line} = <b>${sc.fan} 番</b>${capped} ${verdictTxt}</p>${ex.note ? `<p class="small">${esc(ex.note)}</p>` : ''}</figcaption></figure>`;
+    }).join('')}</div>`;
   }
 
   function fanList(score) {
@@ -424,6 +503,8 @@
     if (q.type === 'win') ok = (v === 'yes') === q.answer;
     if (q.type === 'discard') ok = q.best.includes(+v);
     if (q.type === 'score') ok = +v === q.answer;
+    if (q.type === 'rscore') ok = +v === q.answer;
+    if (q.type === 'enough') ok = (v === 'yes') === q.answer;
     if (q.type === 'wait') ok = q.waits.length === qz.sel.size && q.waits.every((t) => qz.sel.has(t));
     if (ok) qz.right++;
     recordStat(qz.gen, ok);
@@ -432,16 +513,17 @@
   }
 
   function mcqHTML(st) {
-    const q = MJ.FLOW_MCQ[st.i];
+    const set = MJ.MCQ[st.set || 'flow'];
+    const q = set[st.i];
     const answered = st.answer !== null;
-    let html = `<p class="q-count">Question ${st.i + 1} of ${MJ.FLOW_MCQ.length}</p><p class="q">${rich(q.q)}</p><div class="choices col">`;
+    let html = `<p class="q-count">Question ${st.i + 1} of ${set.length}</p><p class="q">${rich(q.q)}</p><div class="choices col">`;
     html += q.choices.map((c, i) => {
       const s = answered ? (i === q.answer ? 'right' : i === st.answer ? 'wrong' : '') : '';
       return `<button type="button" class="choice ${s}" data-act="mcq" data-v="${i}" ${answered ? 'disabled' : ''}>${rich(c)}</button>`;
     }).join('') + '</div>';
     if (answered) html += verdict(st.answer === q.answer, rich(q.explain));
-    const more = st.i < MJ.FLOW_MCQ.length - 1;
-    html += `<div class="quiz-foot"><div class="quiz-score">${termHTML('答对', 'dá duì', 'correct answers')} <b>${st.right}</b> / ${st.i + (answered ? 1 : 0)}${allTime('flow')}</div>
+    const more = st.i < set.length - 1;
+    html += `<div class="quiz-foot"><div class="quiz-score">${termHTML('答对', 'dá duì', 'correct answers')} <b>${st.right}</b> / ${st.i + (answered ? 1 : 0)}${allTime(st.set || 'flow')}</div>
       ${answered ? (more ? `<button type="button" class="btn primary" data-act="mcqnext">${btnLabel('下一题', 'xià yì tí', 'next question')}</button>` : `<button type="button" class="btn" data-act="mcqreset">${btnLabel('再来', 'zài lái', 'start over')}</button>`) : ''}</div>`;
     return html;
   }
@@ -797,6 +879,7 @@
   }
 
   function eventText(e) {
+    if (e.type === 'liuju') return term('liuju'); // the wall ran out: no player attached
     const who = seatTerm(e.seat);
     const tile = e.tile != null ? `<span class="tname">${tileHTML(e.tile, { size: 'xs', label: false })}${MJ.tileName(e.tile).zh}</span>` : '';
     switch (e.type) {
@@ -812,7 +895,11 @@
     }
   }
 
-  function renderPlayIfVisible() { if (view === 'play') renderPlay(); }
+  /** Redraw the table. A drawing error must never stop the game loop, so it is logged and the game goes on. */
+  function renderPlayIfVisible() {
+    if (view !== 'play') return;
+    try { renderPlay(); } catch (e) { console.error('Could not draw the table', e); }
+  }
 
   function meldsHTML(melds, size, mine) {
     if (!melds.length) return '';
@@ -1265,14 +1352,14 @@
       case 'qwait': answerQuiz('check'); break;
       case 'qnext': {
         const qz = lessonState.quiz;
-        Object.assign(qz, { q: MJ.Questions[qz.gen](), answer: null, sel: new Set() });
+        Object.assign(qz, { q: MJ.Questions[qz.fn || qz.gen](qz.level), answer: null, sel: new Set() });
         rerenderWidget(); break;
       }
       case 'mcq': {
         const st = lessonState.mcq; st.answer = +v;
-        const ok = +v === MJ.FLOW_MCQ[st.i].answer;
+        const ok = +v === MJ.MCQ[st.set || 'flow'][st.i].answer;
         if (ok) st.right++;
-        recordStat('flow', ok);
+        recordStat(st.set || 'flow', ok);
         rerenderWidget(); break;
       }
       case 'mcqnext': { const st = lessonState.mcq; st.i++; st.answer = null; rerenderWidget(); break; }
@@ -1325,6 +1412,12 @@
         break;
       }
       case 'hint': play.hint = true; renderPlay(); break;
+      case 'userules': {
+        settings.rules = v; saveSettings();
+        if (play.match && play.match.rules.id !== v) { play.confirmNew = false; startMatch(null); }
+        location.hash = '#play';
+        break;
+      }
       case 'newrules': play.confirmNew = false; startMatch(null); break;
       case 'closeresult': play.hideResult = true; renderPlay(); break;
       case 'showresult': play.hideResult = false; renderPlay(); break;

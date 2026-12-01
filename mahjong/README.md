@@ -22,6 +22,7 @@ Security is deliberately simple. PINs are stored hashed, an account locks for 15
 ## What's in it
 
 - **学习 Lessons:** tiles, sets, winning hands, game flow, waits (听牌), choosing discards (进张) and scoring (番). Each lesson ends with practice questions that are generated at random.
+  - **Scoring tracks** for 港式 and 国标, each in three levels (入门 / 进阶 / 高级): what the minimum 番 means and easy routes, then the full table and payment, then limits/house rules (港式) or 不计, 套算一次 and special hands (国标) – with strategy at every level, example hands scored live by the engine, a short strategy quiz and generated practice ("enough to win?", "how many 番?").
 - **对局 Play:** you against three computer players, with a choice of scoring (设置 Settings → 规则):
   - **基础 Basic:** every complete hand wins; a few simple 番.
   - **港式 Hong Kong:** 3 番 minimum, 10 番 limit, payments from a doubling table (半铳: discarder pays in full, the others half).
@@ -43,9 +44,12 @@ Security is deliberately simple. PINs are stored hashed, an account locks for 15
 | `js/plan.js` | Routes (目标) to enough 番 for 港式/国标: distances, discard ranking, claim evaluation, waits with their 番 |
 | `js/ai.js` | Computer players (incl. folding when someone looks ready), danger estimates and the coach |
 | `js/lessons.js` | Lesson content and practice-question generators |
+| `js/lessons-scoring.js` | The 港式 / 国标 lesson tracks, their practice generators and strategy quizzes |
 | `js/sync.js` | Local storage + sync with `api/sync.php` (newer section wins) |
 | `js/ui.js` | Router, views, quizzes, game table, account settings |
 | `api/sync.php` | Server side of sync: accounts, PIN check, per-user data files |
+
+When you upload a new version, raise the `?v=` number on the script and stylesheet links in `index.html`, so browsers don't mix old and new files.
 
 Rules live in `RULESETS` in `js/rules.js`. A Hangzhou rule set (财神 wild tile, 爆头, self-draw only, …) is meant to be added there once the house rules are confirmed.
 

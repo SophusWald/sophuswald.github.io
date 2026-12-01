@@ -536,3 +536,21 @@ summary { cursor: pointer; color: var(--muted); }
 .opt-table .opt-uke td { padding-top: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .opt-table .uke { gap: 2px 0; }
 .opt-table .opt-uke .muted { font-size: var(--step--1); }
+
+/* ---- lessons: groups, levels, scored examples ---- */
+.lesson-group { margin: 0 0 28px; }
+.lg-title { margin: 18px 0 2px; font-family: var(--f-display); font-size: var(--step-1); }
+.lesson-group > .small { margin: 0 0 10px; max-width: 70ch; }
+.lesson-group > .small-btn { margin-top: 10px; }
+.level-chip { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 0 8px; border-radius: 999px; font-size: var(--step--1); font-weight: 600; line-height: 1.9; border: 1px solid currentColor; }
+.level-chip.lv1 { color: var(--good); }
+.level-chip.lv2 { color: var(--ok); }
+.level-chip.lv3 { color: var(--lacquer); }
+.page-title .level-chip { font-family: var(--f-ui); }
+.examples { display: grid; gap: 14px; margin: 14px 0; }
+.example { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.example .ctx-chips { margin-top: 0; }
+.example figcaption p { margin: 6px 0 0; }
+.fan-line { line-height: 2; }
+.ok-mark { color: var(--good); font-weight: 600; margin-left: 6px; white-space: nowrap; }
+.no-mark { color: var(--bad); font-weight: 600; margin-left: 6px; white-space: nowrap; }

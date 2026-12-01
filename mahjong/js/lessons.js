@@ -343,13 +343,13 @@
             <li>[[dianpao]]: the player who discarded pays you the total</li>
             <li>[[zimo]]: all three other players each pay you the total</li>
           </ul>
-          <p>These are this app's basic rules. Every table (and Hangzhou) has its own scoring, which we'll add as a separate mode.</p>`,
+          <p>These are this app's basic rules: every complete hand can win. Real tables use a scoring system with a minimum – the next lessons teach two of them, [[gangshi]] and [[guobiao]], step by step. Hangzhou has its own, which we'll add once the house rules are known.</p>`,
           widget: { type: 'fantable' } },
         { title: 'Practice', body: `<p>How many [[fan]] is this hand worth?</p>`, widget: { type: 'quiz', gen: 'score' } },
       ],
     },
     {
-      id: 'hangzhou', zh: '杭州麻将', py: 'Hángzhōu májiàng', en: 'Hangzhou preview',
+      id: 'hangzhou', group: 'preview', zh: '杭州麻将', py: 'Hángzhōu májiàng', en: 'Hangzhou preview',
       steps: [
         { title: 'What may be different', body: `
           <p>Hangzhou has its own style. These features are <b>common</b>, but house rules vary, so ask your friends:</p>
@@ -378,5 +378,6 @@
   MJ.LESSONS = LESSONS;
   MJ.Questions = Q;
   MJ.FLOW_MCQ = FLOW_MCQ;
+  MJ.MCQ = { flow: FLOW_MCQ }; // more sets are added by lessons-scoring.js
   MJ.randomCompleteHand = randomCompleteHand;
 })(typeof window !== 'undefined' ? window : globalThis);
