@@ -581,3 +581,24 @@ summary { cursor: pointer; color: var(--muted); }
 .fc-excl { margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); font-size: var(--step--1); line-height: 1.9; }
 .fan-group { scroll-margin-top: 80px; }
 .fc-excl { overflow-wrap: anywhere; }
+
+/* ---- 为什么: the coach's reasoning ---- */
+.why { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: var(--step--1); line-height: 1.8; }
+.why li::marker { color: var(--brass); }
+.why .tilerow, .why .tc { vertical-align: middle; }
+.why-line { display: inline-block; margin-top: 4px; color: var(--muted); }
+
+/* ---- 可能的牌型: possible hands ---- */
+.routes { display: grid; gap: 8px; }
+.route-card { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); display: grid; gap: 4px; min-width: 0; }
+.rc-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-weight: 600; }
+.rc-away { font-weight: 400; color: var(--muted); white-space: nowrap; font-size: var(--step--1); }
+.rc-prog { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.rc-sets { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.rc-set { display: inline-flex; gap: 1px; }
+.tile.missing { opacity: 0.32; filter: grayscale(0.6); }
+.rc-ex { font-size: var(--step--1); line-height: 1.9; }
+.rc-ex .tile { margin-right: 1px; }
+.rc-score { color: var(--muted); }
+.rc-score b { color: var(--lacquer); }
+.nowrap { white-space: nowrap; }

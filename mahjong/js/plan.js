@@ -284,5 +284,104 @@
   /** A route's name as term keys + its 番. */
   const routeName = (T) => T && { keys: T.keys, fan: T.fan };
 
-  MJ.Plan = { INF, targetsFor, distance, routes, rank, waitScores, evaluateClaims, bestDistance, routeName, winChance, payout };
+  // ---------- possible hands: progress, useful tiles and an example finished hand per route ----------
+  /** How far along a route the hand is, for display. */
+  function routeProgress(T, c, melds) {
+    const out = { sets: [], offSuit: 0, pairs: 0, trips: 0, distinct: 0 };
+    const cc = c.slice();
+    if (T.filter) for (let t = 0; t < 34; t++) if (!T.filter[t]) { out.offSuit += cc[t]; cc[t] = 0; }
+    const used = new Set();
+    for (const s of T.sets) {
+      const mi = melds.findIndex((m, i) => !used.has(i) && meldMatches(m, s));
+      if (mi >= 0) { used.add(mi); out.sets.push(s.tiles.map((t) => ({ t, state: 'meld' }))); continue; }
+      out.sets.push(s.tiles.map((t) => { if (cc[t] > 0) { cc[t]--; return { t, state: 'have' }; } return { t, state: 'missing' }; }));
+    }
+    for (let t = 0; t < 34; t++) { if (c[t] >= 3) out.trips++; else if (c[t] === 2) out.pairs++; if (c[t]) out.distinct++; }
+    return out;
+  }
+
+  /** Tiles that would bring the hand closer to route T right now, with how many are left. */
+  function usefulFor(T, c, melds, unseen) {
+    const d0 = distance(T, c, melds, unseen);
+    const out = [];
+    for (let x = 0; x < 34; x++) {
+      if (!unseen[x] || c[x] >= 4) continue;
+      c[x]++;
+      if (distance(T, c, melds, unseen) < d0) out.push({ tile: x, count: unseen[x] });
+      c[x]--;
+    }
+    return out;
+  }
+
+  const exampleCache = new Map();
+  /**
+   * An example of how the hand could finish along route T: greedily draw the tile that helps the route most and
+   * throw away the least useful one, until the hand is complete; then score it with the real scorer.
+   * Returns {concealed (tile list), winTile, score} or null.
+   */
+  function exampleHand(game, seat, T) {
+    const p = game.players[seat];
+    const melds = p.melds;
+    const c = game.counts(seat);
+    const key = game.rules.id + seat + p.seatWind + game.roundWind + c.join('') + JSON.stringify(melds.map((m) => m.tiles)) + (T.keys.join() + JSON.stringify(T.sets.map((x) => x.tiles)) + T.shape);
+    if (exampleCache.has(key)) return exampleCache.get(key);
+    const unseen = game.unseenFor(seat).slice();
+    const dist = () => distance(T, c, melds, null);
+    // tiles of the route's fixed sets (e.g. 123 456 789 条 for 清龙): never throw them, draw missing ones first
+    const need = new Array(34).fill(0);
+    for (const st of T.sets) if (!melds.some((m) => meldMatches(m, st))) for (const t of st.tiles) need[t]++;
+    const surplus = (t) => c[t] > need[t];
+    const throwAway = () => {
+      let best = -1, bestD = INF, bestKeep = Infinity;
+      for (let d = 0; d < 34; d++) {
+        if (!c[d]) continue;
+        c[d]--;
+        const dd = dist();
+        c[d]++;
+        const off = T.filter && !T.filter[d] ? -100 : 0; // tiles outside the route's suits go first
+        const keep = off + (surplus(d) ? 0 : 50) + MJ.tileKeepValue(c, d);
+        if (dd < bestD || (dd === bestD && keep < bestKeep)) { bestD = dd; best = d; bestKeep = keep; }
+      }
+      c[best]--;
+    };
+    let result = null;
+    if (MJ.sumCounts(c) % 3 === 2) throwAway();
+    const inRoute = (x) => ((!T.filter || T.filter[x]) ? 1 : 0) + (c[x] < need[x] ? 2 : 0);
+    for (let step = 0; step < 24 && !result; step++) {
+      if (dist() <= 0) {
+        // ready for the route: which winning tile scores best?
+        let best = null;
+        for (let x = 0; x < 34; x++) {
+          if (!unseen[x] || c[x] >= 4) continue;
+          c[x]++;
+          if (MJ.isWinningCounts(c, melds.length, game.rules)) {
+            const sc = MJ.score({ concealed: c, melds, winTile: x, selfDraw: false, seatWind: p.seatWind, roundWind: game.roundWind, rules: game.rules });
+            // a finished hand counts if it reaches the minimum and has the route's pattern – or scores at least as much
+            const fits = sc && sc.fan >= (game.rules.minFan || 1) && (T.keys.some((k) => sc.items.some((it) => it.key === k)) || sc.fan >= T.fan);
+            if (fits && (!best || sc.fan > best.score.fan)) best = { concealed: MJ.fromCounts(c), winTile: x, score: sc };
+          }
+          c[x]--;
+        }
+        if (best) { result = best; break; }
+      }
+      // draw the tile that helps the route most (and is still available)
+      let bx = -1, bd = INF;
+      for (let x = 0; x < 34; x++) {
+        if (!unseen[x] || c[x] >= 4) continue;
+        c[x]++;
+        const d = dist();
+        c[x]--;
+        // closest first; among equals prefer tiles that belong to the route and that are already in the hand
+        if (d < bd || (d === bd && bx >= 0 && (inRoute(x) - inRoute(bx) || c[x] - c[bx] || unseen[x] - unseen[bx]) > 0)) { bd = d; bx = x; }
+      }
+      if (bx < 0) break;
+      c[bx]++; unseen[bx]--;
+      throwAway();
+    }
+    if (exampleCache.size > 500) exampleCache.clear();
+    exampleCache.set(key, result);
+    return result;
+  }
+
+  MJ.Plan = { INF, targetsFor, distance, routes, rank, waitScores, evaluateClaims, bestDistance, routeName, winChance, payout, routeProgress, usefulFor, exampleHand };
 })(typeof window !== 'undefined' ? window : globalThis);

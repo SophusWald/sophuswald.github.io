@@ -835,7 +835,10 @@
       if (action.type === 'discard') {
         if (!p.opts.canHu && adv && adv.goodKongs.length) pushFeedback({ kind: 'missedKong', ...adv.goodKongs[0] });
         const r = MJ.Coach.review(adv, action.tile);
-        if (r) pushFeedback(r);
+        if (r) {
+          if (!r.ok && !r.defence) r.why = decidingReason(r.best, r.mine);
+          pushFeedback(r);
+        }
       }
     } else if (p.kind === 'claim' && adv) {
       const rec = adv.rec;
@@ -1008,7 +1011,10 @@
   const needsValue = () => minFan() > 1;
   /** "清一色 + 箭刻 (8 番)" */
   function routeLabel(T) {
-    return `${T.keys.map((k) => term(k)).join(' + ')} <span class="muted">${fanTxt(T.fan)}+</span>`;
+    // one-suit routes: say which suit (清一色 (条))
+    const suit = T.filter ? [0, 1, 2].find((x) => T.filter[x * 9]) : null;
+    const which = suit != null ? ` (${termHTML(MJ.SUITS[suit].zh, MJ.SUITS[suit].py, MJ.SUITS[suit].en)})` : '';
+    return `${T.keys.map((k) => term(k)).join(' + ')}${which} <span class="muted">${fanTxt(T.fan)}+</span>`;
   }
   const awayTxt = (d) => (d <= 0 ? termHTML('听牌', 'tīngpái', 'ready for it') : `${d} away`);
   /** Small tiles with how many are left: 3筒×4 5筒×2 */
@@ -1053,7 +1059,7 @@
     return `<div class="table-wrap"><table class="opt-table"><thead><tr><th>${term('dapai')}</th><th class="num">${term('xiangting')}</th><th>${term('jinzhang')}</th>${route ? `<th>${termHTML('目标', 'mùbiāo', 'route: a pattern worth enough 番')}</th>` : ''}${danger ? `<th>${termHTML('危险', 'wēixiǎn', 'danger of dealing in')}</th>` : ''}</tr></thead><tbody>
       ${opts.map((o) => `<tr class="opt-main"><td>${tileHTML(o.tile, { size: 'xs', label: false })} ${MJ.tileName(o.tile).zh}</td><td class="num">${o.shanten}</td>
         <td class="num"><b>${o.ukeire}</b></td>
-        ${route ? `<td>${o.valid > 0 ? `${term('ting')} ${o.valid} ✓` : o.route ? `${routeLabel(o.route)} · ${awayTxt(o.routeDist)}` : '<span class="muted">–</span>'}</td>` : ''}
+        ${route ? `<td class="nowrap">${o.valid > 0 ? `${term('ting')} ${o.valid} ✓` : o.route && o.routeDist < MJ.Plan.INF ? `${term(o.route.keys[0])}${o.route.keys.length > 1 ? '+' : ''} · ${o.routeDist <= 0 ? term('tingpai') : o.routeDist}` : '<span class="muted">–</span>'}</td>` : ''}
         ${danger ? `<td>${dangerDot(o.danger || 0)}</td>` : ''}</tr>
         ${o.tiles && o.tiles.length ? `<tr class="opt-uke"><td colspan="${3 + (route ? 1 : 0) + (danger ? 1 : 0)}">${o.tiles.length > 10 ? `<span class="muted">${o.tiles.length} kinds of tiles help – almost anything</span>` : `<span class="uke">${tilesWithCounts(o.tiles, 10)}</span>`}</td></tr>` : ''}`).join('')}
     </tbody></table></div>`;
@@ -1083,7 +1089,188 @@
       return `<li class="good">${term('dapai')} ${tileTerm(f.tile)}: ${termHTML('好', 'hǎo', 'good')} ✓ ${describe(m)}${hinted}</li>`;
     }
     const risky = f.risky ? `<br>⚠ Risky too: ${tileTerm(f.tile)} had a ${pctTxt(f.mine.danger)} chance to let somebody win; ${tileTerm(f.safest.tile)} only ${pctTxt(f.safest.danger)}.` : '';
-    return `<li class="${f.close ? 'ok' : 'bad'}">${term('dapai')} ${tileTerm(f.tile)}: ${describe(m)}.<br>Better: ${f.bestTiles.map(tileTerm).join(' / ')}: ${describe(b)}.${risky}</li>`;
+    return `<li class="${f.close ? 'ok' : 'bad'}">${term('dapai')} ${tileTerm(f.tile)}: ${describe(m)}.<br>Better: ${f.bestTiles.map(tileTerm).join(' / ')}: ${describe(b)}.${risky}${f.why ? `<br><span class="why-line">${termHTML('为什么', 'wèishénme', 'why')}: ${f.why}</span>` : ''}</li>`;
+  }
+
+  /** 可能的牌型: the hands within reach, how far along they are, which tiles help, and an example finished hand. */
+  function possibleHandsHTML() {
+    if (!needsValue()) return '';
+    const g = play.game, p = g.players[0];
+    const c = g.counts(0), unseen = g.unseenFor(0);
+    const list = [], seen = new Set();
+    for (const r of MJ.Plan.routes(g, 0)) {
+      const k = r.T.keys.join();
+      if (seen.has(k)) continue;
+      seen.add(k); list.push(r);
+      if (list.length >= 3) break;
+    }
+    const head = `<h3>${termHTML('可能的牌型', 'kěnéng de páixíng', 'possible hands: patterns within reach that score enough')}</h3>`;
+    if (!list.length) return `${head}<p class="small">No hand worth ${fanTxt(minFan())} is within reach any more – think about playing safe.</p>`;
+    const cards = list.map((r) => {
+      const T = r.T;
+      const prog = MJ.Plan.routeProgress(T, c, p.melds);
+      const useful = MJ.Plan.usefulFor(T, c, p.melds, unseen);
+      const ex = MJ.Plan.exampleHand(g, 0, T);
+      let progress = '';
+      if (T.sets.length) {
+        progress += `<span class="rc-sets">${prog.sets.map((st) => `<span class="rc-set">${st.map((x) => tileHTML(x.t, { size: 'xs', label: false, cls: x.state === 'missing' ? 'missing' : x.state === 'meld' ? 'open' : '' })).join('')}</span>`).join('')}</span>`;
+      }
+      if (T.filter) {
+        const suit = [0, 1, 2].find((s0) => T.filter[s0 * 9]);
+        const honors = !!T.filter[27];
+        progress += `<span class="small">Only ${termHTML(MJ.SUITS[suit].zh, MJ.SUITS[suit].py, MJ.SUITS[suit].en)}${honors ? ' + honors' : ''}: ${prog.offSuit ? `<b>${prog.offSuit}</b> tile${prog.offSuit > 1 ? 's' : ''} of other suits to get rid of` : 'no tiles of other suits left'}.</span>`;
+      }
+      if (T.shape === 'pungs') progress += `<span class="small">Only ${term('kezi')}: ${prog.trips} triplet${prog.trips === 1 ? '' : 's'} and ${prog.pairs} pair${prog.pairs === 1 ? '' : 's'} so far.</span>`;
+      if (T.shape === 'pairs') { const n = c.reduce((a, x) => a + Math.floor(x / 2), 0); progress += `<span class="small">${n} of 7 pairs.</span>`; }
+      if (T.shape === 'thirteen') { const n = MJ.YAOJIU.filter((t) => c[t]).length; progress += `<span class="small">${n} of the 13 kinds of 1, 9 and honors.</span>`; }
+      if (T.shape === 'knit13') progress += `<span class="small">${prog.distinct} different tiles; you need 14 that never touch.</span>`;
+      const exHTML = ex ? `<div class="rc-ex"><span class="small">e.g.</span> ${tilesRow(ex.concealed.slice().sort((a, b) => a - b), { size: 'xs', label: false })}${p.melds.length ? `<span class="meld-sep"></span>${p.melds.map((m) => tilesRow(m.tiles, { size: 'xs', label: false, cls: 'open' })).join(' ')}` : ''}
+          <div class="rc-score">→ <b>${fanTxt(ex.score.fan)}</b>: ${ex.score.items.map((it) => `${term(it.key)} ${it.fan}`).join(' + ')}</div></div>` : '';
+      return `<div class="route-card">
+        <div class="rc-head"><span>${routeLabel(T)}</span><span class="rc-away">${awayTxt(r.d)}</span></div>
+        ${progress ? `<div class="rc-prog">${progress}</div>` : ''}
+        <div class="rc-need small">${useful.length ? `Helps now: ${tilesWithCounts(useful, 8)}` : 'No single tile helps right now.'}</div>
+        ${exHTML}
+      </div>`;
+    }).join('');
+    return `${head}<div class="routes">${cards}</div>`;
+  }
+
+  // ---------------- explanations (为什么 why) ----------------
+  const myCounts = () => MJ.toCounts(play.game.players[0].hand);
+  const INF = () => MJ.Plan.INF;
+
+  /** What a tile does in the hand – why throwing it away is cheap or expensive. */
+  function tileRole(c, t, route = null) {
+    const g = play.game, p = g.players[0];
+    const n = c[t];
+    if (route && route.shape === 'pairs') {
+      const left = g.unseenFor(0)[t];
+      if (n >= 2) return n === 2 ? 'already a pair' : 'a pair with a spare copy';
+      return left ? `a single – ${left} cop${left === 1 ? 'y is' : 'ies are'} still out there to pair it` : 'a single that can never become a pair – all other copies are gone';
+    }
+    if (t >= 27) {
+      const value = t >= 31 || t - 27 === p.seatWind || t - 27 === g.roundWind;
+      if (n >= 3) return `part of a ${term('kezi')}`;
+      if (n === 2) return value ? `a pair of a value honor – one more copy makes a ${term('kezi')} that scores ${term('fan')}` : `a pair – it can be your ${term('jiang')}`;
+      return value ? `a lone value honor (scores only as a ${term('kezi')} – needs two more copies)` : 'a lone honor that scores nothing';
+    }
+    const k = t % 9;
+    const has = (d) => k + d >= 0 && k + d <= 8 && c[t + d] > 0;
+    if (n >= 3) return `part of a ${term('kezi')}`;
+    if (n === 2) return `part of a pair (a possible ${term('jiang')} or ${term('kezi')})`;
+    if ((has(-1) && has(1)) || (has(-2) && has(-1)) || (has(1) && has(2))) return `part of a ${term('shunzi')}`;
+    if (has(-1) || has(1)) {
+      const edge = (k === 0 && has(1)) || (k === 8 && has(-1)) || (k === 1 && has(-1)) || (k === 7 && has(1));
+      return edge ? 'part of an edge shape (only one tile completes 12 or 89)' : 'part of a two-sided shape (two tiles complete it)';
+    }
+    if (has(-2) || has(2)) return 'part of a gap shape (only the middle tile completes it)';
+    return k === 0 || k === 8 ? 'a lone 1 or 9 – few tiles can join it' : 'isolated – no tile within two numbers';
+  }
+
+  /** Useful tiles of option x that option y doesn't have. */
+  function lostUseful(x, y) {
+    const keep = new Set((y.tiles || []).map((u) => u.tile));
+    return (x.tiles || []).filter((u) => !keep.has(u.tile));
+  }
+
+  /** Why the coach prefers discard b over discard a – the first criterion (in the planner's order) where they differ. */
+  function decidingReason(b, a, c = myCounts()) {
+    const B = tileTerm(b.tile), A = tileTerm(a.tile);
+    const inf = INF();
+    const routeOf = (o) => (o.route && o.routeDist < inf ? routeLabel(o.route) : null);
+    let why = '';
+    if (needsValue()) {
+      if (b.valid > 0 && !(a.valid > 0)) {
+        why = a.shanten === 0
+          ? `Discarding ${A} also leaves you ${term('tingpai')}, but none of its winning tiles scores enough ${term('fan')} – a dead wait. ${B} keeps ${b.valid} winning tiles that do.`
+          : `Discarding ${B} keeps you ${term('tingpai')} on ${b.valid} winning tiles worth enough ${term('fan')}; discarding ${A} would take you out of 听牌.`;
+      } else if (b.valid > 0 && a.valid > 0 && b.valid !== a.valid) {
+        why = `Both keep you ready, but ${B} leaves more winning tiles that score enough: ${b.valid} instead of ${a.valid}.`;
+      } else if (b.routeDist !== a.routeDist) {
+        why = a.routeDist >= inf
+          ? `Discarding ${A} would break every route to ${fanTxt(minFan())}; discarding ${B} keeps ${routeOf(b)} ${awayTxt(b.routeDist)}.`
+          : `Discarding ${B} keeps ${routeOf(b)} ${awayTxt(b.routeDist)}; discarding ${A} would leave your best route ${awayTxt(a.routeDist)}${routeOf(a) && a.route !== b.route ? ` (${routeOf(a)})` : ''}.`;
+      } else if (b.routeUke !== a.routeUke && b.route) {
+        const rb = tileRole(c, b.tile, b.route), ra = tileRole(c, a.tile, b.route);
+        why = `Both keep ${routeOf(b)} ${awayTxt(b.routeDist)}, but after discarding ${B} more tiles bring it closer: ${b.routeUke} instead of ${a.routeUke}.` +
+          (rb !== ra ? ` ${B} is ${rb}; ${A} is ${ra}.` : '');
+      }
+    }
+    if (!why && b.shanten !== a.shanten) {
+      why = `${B} keeps you ${b.shanten} step${b.shanten === 1 ? '' : 's'} from ${term('tingpai')}; discarding ${A} would make it ${a.shanten}, because ${A} is ${tileRole(c, a.tile)}.`;
+    }
+    if (!why && b.ukeire !== a.ukeire) {
+      const lost = lostUseful(b, a);
+      why = `More useful tiles (${term('jinzhang')}): ${b.ukeire} after discarding ${B}, ${a.ukeire} after discarding ${A}` +
+        (lost.length ? ` – you'd lose ${tilesWithCounts(lost, 6)} as useful tiles, because ${A} is ${tileRole(c, a.tile)}.` : '.');
+    }
+    if (!why) {
+      const rb = tileRole(c, b.tile, b.route), ra = tileRole(c, a.tile, b.route);
+      why = rb !== ra ? `Both are equally fast; ${B} is the weaker tile – it is ${rb}, while ${A} is ${ra}.` : `Both are equally fast and do the same job (${rb}); either is fine.`;
+    }
+    // danger, when somebody is getting close
+    if (b.danger != null && a.danger != null && play.advice && play.advice.threats && play.advice.threats.some((th) => th.level >= 1)) {
+      if (a.danger - b.danger >= 0.02) why += ` ${B} is also safer: ${pctTxt(b.danger)} chance to deal in vs ${pctTxt(a.danger)}.`;
+      else if (b.danger - a.danger >= 0.02) why += ` (${B} is riskier – ${pctTxt(b.danger)} vs ${pctTxt(a.danger)} – but the hand is worth pushing.)`;
+    }
+    return why;
+  }
+
+  /** The coach's reasoning for a turn: situation, the deciding reason, and why not the next alternatives. */
+  function whyTurnHTML(adv) {
+    const best = adv.ranked[0];
+    const c = myCounts();
+    const items = [];
+    // the situation
+    if (best.shanten === 0 && (!needsValue() || best.valid > 0)) items.push(`After this discard you are ${term('tingpai')} – one tile from winning.`);
+    else if (needsValue() && best.route && best.routeDist < INF()) items.push(`You're ${best.shanten} step${best.shanten === 1 ? '' : 's'} from ${term('tingpai')}. To reach ${fanTxt(minFan())} you're heading for ${routeLabel(best.route)}, ${awayTxt(best.routeDist)}.`);
+    else items.push(`You're ${best.shanten} step${best.shanten === 1 ? '' : 's'} from ${term('tingpai')}, so the goal is to keep as many useful tiles (${term('jinzhang')}) as possible.`);
+    if (adv.fold) {
+      const th = adv.threats.filter((x) => x.level >= 2).sort((a, b) => (b.pReady || 0) - (a.pReady || 0))[0];
+      items.push(`<b>Defence:</b> ${th ? `${seatTerm(th.seat)} looks ready${th.pReady != null ? ` (about ${Math.round(th.pReady * 100)}%)` : ''}` : 'someone looks ready'} and you're far from winning, so the chance of dealing in matters more than speed. The safest discard is ${tileTerm(adv.safest.tile)} (${pctTxt(adv.safest.danger)}).`);
+    }
+    // the deciding reason against the best different alternative
+    const alts = adv.ranked.filter((o) => !adv.tiedTiles.includes(o.tile));
+    if (alts.length) items.push(`<b>Why ${tileTerm(best.tile)}?</b> ${decidingReason(best, alts[0], c)}`);
+    else items.push(`<b>Why ${tileTerm(best.tile)}?</b> It is ${tileRole(c, best.tile)}.`);
+    if (adv.tiedTiles.length > 1) items.push(`${adv.tiedTiles.filter((t) => t !== best.tile).slice(0, 2).map(tileTerm).join(' / ')} would be just as good.`);
+    const said = new Set([items[items.length - 1]]);
+    for (const a of alts.slice(1, 3)) {
+      const r = decidingReason(best, a, c);
+      const shape = r.replace(/<[^>]*>/g, '').replace(/[^ ]*[一二三四五六七八九东南西北中发白][^ ]*/g, '').slice(0, 60);
+      if (said.has(shape)) continue; // don't repeat the same kind of reason
+      said.add(shape);
+      items.push(`<b>Why not ${tileTerm(a.tile)}?</b> ${r}`);
+    }
+    return `<h3>${termHTML('为什么', 'wèishénme', 'why')}</h3><ul class="why">${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+  }
+
+  /** Pros and cons of claiming, and why the coach recommends what it does. */
+  function whyClaimHTML(adv) {
+    const g = play.game;
+    const r = adv.rec;
+    const items = [];
+    const opts = play.pending.opts;
+    const menqingKey = g.rules.id === 'guobiao' ? 'gb_menqianqing' : g.rules.id === 'hongkong' ? 'hk_menqing' : 'menqing';
+    const menqingFan = g.rules.id === 'guobiao' ? 2 : 1;
+    const step = (e) => (e.routeBefore != null && e.type !== 'hu'
+      ? `${termHTML('目标', 'mùbiāo', 'route')} ${awayTxt(e.routeBefore)} → ${awayTxt(e.routeAfter)}`
+      : `${term('xiangting')} ${e.before} → ${e.after}`);
+    const nameOf = (e) => (e.type === 'chi' ? `${term('chi')} (${tilesRow([adv.tile, ...e.pair].sort((x, y) => x - y), { size: 'xs', label: false })})` : term(e.type === 'gang' ? 'gang' : e.type));
+    if (r.type === 'hu') {
+      items.push(`This tile completes your hand${opts.huScore ? ` for ${fanTxt(opts.huScore.fan)}` : ''} – always take a win.`);
+    } else {
+      for (const e of adv.evals.filter((x) => x.type !== 'hu')) {
+        const better = e.routeAfter != null ? e.routeAfter < e.routeBefore : e.after < e.before;
+        const same = e.routeAfter != null ? e.routeAfter === e.routeBefore : e.after === e.before;
+        items.push(`${nameOf(e)}: ${step(e)} – ${better ? 'brings you closer' : same ? 'no progress' : 'makes your hand slower'}${e.value ? `; a ${term('kezi')} of this tile also scores ${term('fan')}` : ''}.`);
+      }
+      if (adv.concealed) items.push(`Any claim opens your hand: ${term(menqingKey)} (${fanTxt(menqingFan)}) is lost${g.rules.sevenPairs ? `, and ${term(g.rules.id === 'guobiao' ? 'gb_qidui' : 'qidui')} becomes impossible` : ''}. Claimed sets also show the table what you're collecting.`);
+      if (r.type === 'pass') items.push(`<b>So: ${term('guo')}.</b> Taking the tile isn't worth giving up a concealed hand and your flexibility.`);
+      else items.push(`<b>So: ${nameOf(r)}.</b> The progress is worth more than staying concealed.`);
+    }
+    return `<h3>${termHTML('为什么', 'wèishénme', 'why')}</h3><ul class="why">${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
   }
 
   function coachHTML() {
@@ -1111,15 +1298,11 @@
             const sugg = `${term('dapai')} ${adv.bestTiles.map(tileTerm).join(' / ')}`;
             body += `<p class="coach-big">${best.shanten === 0 && (!needsValue() || best.valid > 0) ? `${sugg} → ${term('tingpai')}!` : `${termHTML('建议', 'jiànyì', 'suggestion')}: ${sugg}`}</p>`;
             if (adv.fold) body += `<p class="small">Or defend: ${term('dapai')} ${tileTerm(adv.safest.tile)} ${dangerDot(adv.safest.danger)} – you're ${best.routeDist != null ? awayTxt(best.routeDist) : `${best.shanten} steps`} from ready, so dealing in costs more than you're likely to win.</p>`;
-            if (needsValue() && adv.routes && adv.routes.length) {
-              const seen = new Set();
-              const rs = adv.routes.filter((r) => { const k = r.T.keys.join(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3);
-              body += `<p class="small">${termHTML('目标', 'mùbiāo', 'routes: patterns worth enough 番 to win')}: ${rs.map((r) => `${routeLabel(r.T)} (${awayTxt(r.d)})`).join(' · ')}</p>`;
-            }
             const tops = adv.ranked.slice(0, 3);
             const hasThreat = adv.threats.some((th) => th.level >= 1);
             body += optionsTable(tops, { danger: hasThreat, route: needsValue() });
             if (best.shanten === 0 && best.waits) body += `<p class="small">Then you ${term('ting')}:</p>${waitsHTML(best.waits)}`;
+            body += whyTurnHTML(adv);
             if (adv.goodKongs.length) body += `<p class="small">You can also declare a ${term('gang')}: it doesn't hurt your hand.</p>`;
           }
         }
@@ -1145,7 +1328,7 @@
           } else {
             why = `${term('xiangting')} ${r.before} → ${r.after}${r.value ? `. A ${term('kezi')} of this tile also scores ${term('fan')}.` : '.'}`;
           }
-          body += `<p class="coach-big">${termHTML('建议', 'jiànyì', 'suggestion')}: ${termHTML(name, MJ.TERMS[key].py, MJ.TERMS[key].en)}</p><p class="small">${why}</p>`;
+          body += `<p class="coach-big">${termHTML('建议', 'jiànyì', 'suggestion')}: ${termHTML(name, MJ.TERMS[key].py, MJ.TERMS[key].en)}</p><p class="small">${why}</p>` + whyClaimHTML(adv);
         }
       } else {
         const p = g.players[0];
@@ -1154,11 +1337,10 @@
           body += threatsHTML(st.threats);
           if (st.shanten === 0) body += `<p class="coach-big good">${term('tingpai')}! ${term('ting')}:</p>${waitsHTML(st.waits)}`;
           else body += `<p class="coach-big">${term('xiangting')}: <b>${st.shanten}</b></p><p class="small">${st.shanten} useful tile${st.shanten > 1 ? 's' : ''} away from ${term('tingpai')}.</p>`;
-          if (st.routes && st.routes.length && (st.shanten > 0 || st.waits.every((w) => !w.ok))) {
-            body += `<p class="small">${termHTML('目标', 'mùbiāo', 'routes: patterns worth enough 番 to win')}: ${st.routes.slice(0, 2).map((r) => `${routeLabel(r.T)} (${awayTxt(r.d)})`).join(' · ')}</p>`;
-          }
+
         }
       }
+      if (!(adv && adv.kind === 'claim') && !(adv && adv.canHu)) body += possibleHandsHTML();
       if (play.feedback.length) {
         body += `<h3>${termHTML('回顾', 'huígù', 'review of your choices')}</h3><ul class="feedback">${play.feedback.map(feedbackHTML).join('')}</ul>`;
       }
