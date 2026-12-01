@@ -6,7 +6,9 @@
   // ---------------- storage & settings (MJ.Store keeps them locally and syncs when signed in) ----------------
   const Store = MJ.Store;
   const clone = (o) => JSON.parse(JSON.stringify(o));
-  const DEFAULTS = { showEn: false, pinyin: true, tileNames: false, coach: true, speak: true, callouts: false, speed: 'normal' };
+  const DEFAULTS = { showEn: false, pinyin: true, tileNames: false, coach: true, coachMode: 'think', speak: true, callouts: false, speed: 'normal', rules: 'basic' };
+  const rulesOf = (id) => MJ.RULESETS[id] || MJ.RULESETS.basic;
+  const isGameTerm = (k) => k.startsWith('gb_') || k.startsWith('hk_');
   const settings = Object.assign({}, DEFAULTS, Store.get('settings') || {});
   const progress = Object.assign({}, Store.get('progress') || {});
   function applySettings() {
@@ -127,7 +129,7 @@
     const dash = h.indexOf('-');
     const name = dash < 0 ? h : h.slice(0, dash);
     const arg = dash < 0 ? null : h.slice(dash + 1);
-    view = ['home', 'lessons', 'lesson', 'play', 'words', 'prefs'].includes(name) ? name : 'home';
+    view = ['home', 'lessons', 'lesson', 'play', 'words', 'prefs', 'fans'].includes(name) ? name : 'home';
     document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.v === view || (view === 'lesson' && a.dataset.v === 'lessons')));
     if (view === 'home') renderHome();
     else if (view === 'lessons') renderLessons();
@@ -135,6 +137,7 @@
     else if (view === 'play') { if (!play.match) startMatch(Store.get('match')); renderPlay(); }
     else if (view === 'words') renderWords();
     else if (view === 'prefs') renderPrefs();
+    else if (view === 'fans') renderFans(arg);
     window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);
@@ -161,16 +164,16 @@
           <span class="card-zh">对局</span><span class="card-py">duìjú</span>
           <span class="card-title">Play</span>
           <span class="card-text">A full game against three computer players, with a coach that suggests discards and reviews your choices.</span>
-          <span class="card-meta">${play.match ? 'Continue game' : 'Basic rules'}</span>
+          <span class="card-meta">${play.match ? 'Continue game · ' + rulesOf(play.match.rules.id).short.en : rulesOf(settings.rules).en}</span>
         </a>
         <a class="card" href="#words">
           <span class="card-zh">词汇</span><span class="card-py">cíhuì</span>
           <span class="card-title">Vocabulary</span>
           <span class="card-text">Every tile name and mahjong term, with pinyin and audio.</span>
-          <span class="card-meta">${Object.keys(MJ.TERMS).length + 34} words</span>
+          <span class="card-meta">${Object.keys(MJ.TERMS).filter((k) => !isGameTerm(k)).length + 34} words</span>
         </a>
       </section>
-      <p class="note">Rules: ${termHTML('基础规则', 'jīchǔ guīzé', 'basic rules')} (136 tiles, no flowers). A ${term('hangzhou')} mode with ${term('caishen')} comes next. See the last lesson for questions to ask your friends.</p>`;
+      <p class="note">Play with ${termHTML('基础规则', 'jīchǔ guīzé', 'basic rules')}, ${termHTML('港式', 'Gǎngshì', 'Hong Kong rules')} or ${termHTML('国标', 'guóbiāo', 'Chinese Official rules (MCR)')} scoring (136 tiles, no flowers) – choose in <a href="#prefs">Settings</a>, look up every pattern in the <a href="#fans">番 list</a>. A ${term('hangzhou')} mode with ${term('caishen')} comes once the house rules are known.</p>`;
   }
 
   // ---------------- lessons ----------------
@@ -279,6 +282,9 @@
   }
 
   function decompositionGroups(score, concealedTiles) {
+    if (score && (score.form === 'shisanyao' || score.form === 'quanbukao')) {
+      return [{ tiles: concealedTiles.slice().sort((a, b) => a - b), label: term('gb_' + (score.form === 'shisanyao' ? 'shisanyao' : 'quanbukao')) }];
+    }
     if (!score || score.form === 'qidui' || !score.decomposition) {
       const c = MJ.toCounts(concealedTiles);
       const groups = [];
@@ -292,6 +298,7 @@
       return { tiles, label: term(key), open: !s.concealed };
     });
     groups.push({ tiles: [d.pair, d.pair], label: term('jiang') });
+    if (d.knit) groups.unshift({ tiles: d.knit.slice().sort((a, b) => a - b), label: term('gb_zuhelong') });
     return groups;
   }
 
@@ -400,12 +407,6 @@
     return html;
   }
 
-  function optionsTable(opts) {
-    return `<div class="table-wrap"><table class="opt-table"><thead><tr><th>${term('dapai')}</th><th class="num">${term('xiangting')}</th><th class="num">${term('jinzhang')}</th></tr></thead><tbody>
-      ${opts.map((o) => `<tr><td>${tileHTML(o.tile, { size: 'xs', label: false })} ${MJ.tileName(o.tile).zh}</td><td class="num">${o.shanten}</td><td class="num">${o.ukeire}</td></tr>`).join('')}
-    </tbody></table></div>`;
-  }
-
   function fanList(score) {
     return `<ul class="fan-list">${score.items.map((it) => `<li><span>${term(it.key)}${it.count > 1 ? ` ×${it.count}` : ''}</span><b>${it.fan} 番</b></li>`).join('')}
       <li class="total"><span>${termHTML('合计', 'héjì', 'total')}</span><b>${score.fan} 番</b></li></ul>`;
@@ -460,7 +461,7 @@
     const match = (zh, py, en) => !q || norm(zh).includes(q) || norm(py).replace(/\s/g, '').includes(q.replace(/\s/g, '')) || norm(en).includes(q);
     const tiles = [];
     for (let t = 0; t < 34; t++) { const n = MJ.tileName(t); if (match(n.zh, n.py, n.en)) tiles.push(t); }
-    const terms = Object.entries(MJ.TERMS).filter(([, v]) => match(v.zh, v.py, v.en));
+    const terms = Object.entries(MJ.TERMS).filter(([k, v]) => !isGameTerm(k) && match(v.zh, v.py, v.en));
     const row = (zh, py, en, lead = '') => `<li class="word">${lead}<span class="w-zh">${zh}</span><span class="w-py">${py}</span><span class="w-en">${esc(en)}</span><button type="button" class="say" data-act="say" data-zh="${esc(zh)}" aria-label="Say ${esc(zh)}">${SPEAKER}</button></li>`;
     document.getElementById('word-list').innerHTML = `
       ${terms.length ? `<h2>${termHTML('术语', 'shùyǔ', 'terms')}</h2><ul class="words">${terms.map(([, v]) => row(v.zh, v.py, v.en)).join('')}</ul>` : ''}
@@ -487,6 +488,18 @@
         ${sw('coach', '教练', 'jiàoliàn', 'Coach during games', 'Suggests discards and reviews your choices.')}
         ${hasSpeech ? sw('speak', '朗读', 'lǎngdú', 'Speak words when tapped', zhVoice ? '' : 'No Chinese voice found on this device; the browser may use a default voice.') : ''}
         ${hasSpeech ? sw('callouts', '报牌', 'bào pái', 'Announce discards and claims', 'Hear "三筒!", "碰!" the way players call them out.') : ''}
+        <fieldset class="pref speed rules-pick">
+          <legend><span class="pref-zh">${termHTML('规则', 'guīzé', 'rules')}</span><span class="pref-en">Rules and scoring for new games</span>
+            <span class="pref-help">${esc(rulesOf(settings.rules).about)} <a href="#fans-${settings.rules}">See every pattern</a>.</span></legend>
+          ${Object.values(MJ.RULESETS).map((r) =>
+            `<label for="rules-${r.id}"><input type="radio" name="rules" id="rules-${r.id}" value="${r.id}" data-pref="rules" ${settings.rules === r.id ? 'checked' : ''}> ${btnLabel(r.short.zh, r.short.py, r.short.en)}</label>`).join('')}
+        </fieldset>
+        <fieldset class="pref speed">
+          <legend><span class="pref-zh">${termHTML('教练模式', 'jiàoliàn móshì', 'coach mode')}</span><span class="pref-en">When the coach shows its suggestion</span>
+            <span class="pref-help">"Think first" hides the suggestion until you tap 提示 (hint); your choices are reviewed either way.</span></legend>
+          ${[['think', '先想', 'xiān xiǎng', 'think first'], ['show', '直接', 'zhíjiē', 'show right away']].map(([v, zh, py, en]) =>
+            `<label for="cm-${v}"><input type="radio" name="coachMode" id="cm-${v}" value="${v}" data-pref="coachMode" ${settings.coachMode === v ? 'checked' : ''}> ${btnLabel(zh, py, en)}</label>`).join('')}
+        </fieldset>
         <fieldset class="pref speed">
           <legend><span class="pref-zh">${termHTML('速度', 'sùdù', 'speed')}</span><span class="pref-en">Computer players' speed</span></legend>
           ${[['slow', '慢', 'màn', 'slow'], ['normal', '中', 'zhōng', 'normal'], ['fast', '快', 'kuài', 'fast']].map(([v, zh, py, en]) =>
@@ -631,8 +644,8 @@
   const DELAY = { slow: 1100, normal: 650, fast: 250 };
 
   const play = {
-    match: null, game: null, token: 0, pending: null, selected: null, advice: null,
-    feedback: [], log: [], result: null, bubbles: {}, evIdx: 0, animated: 0, nextHand: null, confirmNew: false,
+    match: null, game: null, token: 0, pending: null, selected: null, advice: null, hint: false,
+    feedback: [], handReview: [], log: [], result: null, bubbles: {}, evIdx: 0, animated: 0, nextHand: null, confirmNew: false,
   };
 
   /** Save the match; `at` is the turn a restored hand resumes from (null = between hands). */
@@ -648,11 +661,11 @@
         play.match = MJ.Match.fromJSON(snap.match);
         if (snap.game && snap.resume) resume = { game: MJ.Game.fromJSON(snap.game), at: snap.resume };
       } else {
-        play.match = new MJ.Match();
+        play.match = new MJ.Match({ rules: rulesOf(settings.rules) });
       }
     } catch (e) {
       console.error('Could not restore the saved game; starting a new one.', e);
-      play.match = new MJ.Match();
+      play.match = new MJ.Match({ rules: rulesOf(settings.rules) });
       resume = null;
     }
     play.token++;
@@ -666,7 +679,7 @@
       while (alive()) {
         let game, at = null;
         if (resume) { ({ game, at } = resume); resume = null; } else game = play.match.newGame();
-        Object.assign(play, { game, result: null, log: [], feedback: [], pending: null, selected: null, advice: null, evIdx: 0, bubbles: {} });
+        Object.assign(play, { game, result: null, log: [], feedback: [], handReview: [], pending: null, selected: null, advice: null, hint: false, evIdx: 0, bubbles: {} });
         if (at) {
           play.log = game.events.filter((e) => e.type !== 'draw').reverse().slice(0, 30);
           play.evIdx = game.events.length;
@@ -708,6 +721,7 @@
       return new Promise((resolve) => {
         play.pending = { kind: 'turn', opts, resolve };
         play.selected = null;
+        play.hint = false;
         play.advice = MJ.Coach.turnAdvice(game, seat, opts);
         renderPlayIfVisible();
       });
@@ -715,22 +729,45 @@
     claim(game, seat, tile, from, opts) {
       return new Promise((resolve) => {
         play.pending = { kind: 'claim', opts, tile, from, resolve };
+        play.hint = false;
         play.advice = MJ.Coach.claimAdvice(game, seat, tile, opts);
         renderPlayIfVisible();
       });
     },
   };
 
+  function pushFeedback(f) {
+    f.hinted = play.hint;
+    play.feedback.unshift(f);
+    if (play.feedback.length > 4) play.feedback.length = 4;
+    play.handReview.push(f);
+  }
+
+  /** Review what the human did against the coach's advice, then carry on. */
   function resolvePending(action) {
     const p = play.pending;
     if (!p) return;
-    if (p.kind === 'turn' && action.type === 'discard') {
-      const r = MJ.Coach.review(play.advice, action.tile);
-      if (r) { play.feedback.unshift(r); play.feedback.length = Math.min(play.feedback.length, 4); }
+    const adv = play.advice;
+    if (p.kind === 'turn') {
+      if (p.opts.canHu && action.type !== 'hu') pushFeedback({ kind: 'missedHu', fan: p.opts.huScore.fan, tile: play.game.players[0].lastDrawn });
+      if (action.type === 'discard') {
+        if (!p.opts.canHu && adv && adv.goodKongs.length) pushFeedback({ kind: 'missedKong', ...adv.goodKongs[0] });
+        const r = MJ.Coach.review(adv, action.tile);
+        if (r) pushFeedback(r);
+      }
+    } else if (p.kind === 'claim' && adv) {
+      const rec = adv.rec;
+      const samePair = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
+      const mineEv = adv.evals.find((e) => e.type === action.type && (action.type !== 'chi' || samePair(e.pair, action.pair)));
+      const same = action.type === rec.type && (action.type !== 'chi' || samePair(rec.pair, action.pair));
+      if (same && action.type !== 'pass') pushFeedback({ kind: 'claim', ok: true, type: action.type, tile: p.tile, ev: mineEv });
+      else if (!same && action.type === 'pass') pushFeedback({ kind: 'claim', ok: false, missed: true, type: rec.type, tile: p.tile, ev: rec });
+      else if (!same) pushFeedback({ kind: 'claim', ok: false, type: action.type, tile: p.tile, ev: mineEv, rec });
     }
     play.pending = null;
     play.selected = null;
     play.advice = null;
+    play.hint = false;
     p.resolve(action);
   }
 
@@ -838,6 +875,9 @@
     return { tiles, drawn };
   }
 
+  /** Is the coach's suggestion visible right now? */
+  const revealed = () => settings.coach && (settings.coachMode === 'show' || play.hint);
+
   function actionsHTML() {
     const pend = play.pending;
     const g = play.game;
@@ -845,7 +885,7 @@
     if (!pend) {
       return `<div class="actions waiting"><span class="wait-text">${termHTML('等', 'děng', 'waiting')} … ${seatTerm(g.turn)}</span></div>`;
     }
-    const rec = settings.coach && play.advice && play.advice.kind === 'claim' ? play.advice.rec.type : null;
+    const rec = revealed() && play.advice && play.advice.kind === 'claim' ? play.advice.rec.type : null;
     const recCls = (type) => (rec === type ? ' rec' : '');
     if (pend.kind === 'turn') {
       const o = pend.opts;
@@ -875,53 +915,159 @@
     return `<div class="actions claim">${html}</div>`;
   }
 
+  // ---------------- coach panel ----------------
+  const fanTxt = (n) => `${n} 番`;
+  const minFan = () => (play.game.rules.minFan || 1);
+  const needsValue = () => minFan() > 1;
+  /** "清一色 + 箭刻 (8 番)" */
+  function routeLabel(T) {
+    return `${T.keys.map((k) => term(k)).join(' + ')} <span class="muted">${fanTxt(T.fan)}+</span>`;
+  }
+  const awayTxt = (d) => (d <= 0 ? termHTML('听牌', 'tīngpái', 'ready for it') : `${d} away`);
+  /** Small tiles with how many are left: 3筒×4 5筒×2 */
+  function tilesWithCounts(list, max = 8) {
+    if (!list || !list.length) return '<span class="muted">none</span>';
+    const sorted = list.slice().sort((a, b) => b.count - a.count);
+    const shown = sorted.slice(0, max).map((x) => `<span class="tc">${tileHTML(x.tile, { size: 'xs', label: false })}<span class="cnt">×${x.count}</span></span>`).join('');
+    return shown + (sorted.length > max ? ` <span class="muted">+${sorted.length - max}</span>` : '');
+  }
+  /** Waits with the 番 each one is worth; ✗ marks waits that don't reach the minimum. */
+  function waitsHTML(waits) {
+    const low = waits.some((w) => !w.ok);
+    const items = waits.map((w) => {
+      const f = w.ron != null ? w.ron : w.tsumo;
+      const zimoOnly = w.ok && (w.ron == null || w.ron < minFan());
+      return `<span class="tc ${w.ok ? '' : 'low'}">${tileHTML(w.tile, { size: 'xs', label: false })}<span class="cnt">×${w.count}</span><small>${f != null ? fanTxt(f) : ''}${zimoOnly ? ' 自摸' : ''}${w.ok ? '' : ' ✗'}</small></span>`;
+    }).join('');
+    const note = low ? `<p class="small">✗ = not enough to win: ${play.game.rules.short.zh} needs ${fanTxt(minFan())}.</p>` : '';
+    return `<div class="waits">${items}</div>${note}`;
+  }
+  const dangerDot = (d) => `<span class="danger d${d >= 0.6 ? 3 : d >= 0.3 ? 2 : 1}" title="danger ${Math.round(d * 100)}%">${d >= 0.6 ? '危' : d >= 0.3 ? '中' : '安'}</span>`;
+
+  function threatsHTML(ths) {
+    const hot = ths.filter((th) => th.level >= 2);
+    if (!hot.length) return '';
+    return hot.map((th) => {
+      const why = [];
+      if (th.reasons.includes('melds')) why.push(`${th.melds} open sets`);
+      if (th.flushSuit != null) why.push(`all in ${termHTML(MJ.SUITS[th.flushSuit].zh, MJ.SUITS[th.flushSuit].py, MJ.SUITS[th.flushSuit].en)}: probably 清一色/混一色, so that suit is dangerous`);
+      if (th.reasons.includes('late')) why.push('few tiles left');
+      return `<p class="warn">⚠ ${seatTerm(th.seat)}: ${why.join(', ')}. May be ${term('tingpai')}.</p>`;
+    }).join('');
+  }
+
+  function optionsTable(opts, { danger = false, route = false } = {}) {
+    return `<div class="table-wrap"><table class="opt-table"><thead><tr><th>${term('dapai')}</th><th class="num">${term('xiangting')}</th><th>${term('jinzhang')}</th>${route ? `<th>${termHTML('目标', 'mùbiāo', 'route: a pattern worth enough 番')}</th>` : ''}${danger ? `<th>${termHTML('危险', 'wēixiǎn', 'danger of dealing in')}</th>` : ''}</tr></thead><tbody>
+      ${opts.map((o) => `<tr class="opt-main"><td>${tileHTML(o.tile, { size: 'xs', label: false })} ${MJ.tileName(o.tile).zh}</td><td class="num">${o.shanten}</td>
+        <td class="num"><b>${o.ukeire}</b></td>
+        ${route ? `<td>${o.valid > 0 ? `${term('ting')} ${o.valid} ✓` : o.route ? `${routeLabel(o.route)} · ${awayTxt(o.routeDist)}` : '<span class="muted">–</span>'}</td>` : ''}
+        ${danger ? `<td>${dangerDot(o.danger || 0)}</td>` : ''}</tr>
+        ${o.tiles && o.tiles.length ? `<tr class="opt-uke"><td colspan="${3 + (route ? 1 : 0) + (danger ? 1 : 0)}">${o.tiles.length > 10 ? `<span class="muted">${o.tiles.length} kinds of tiles help – almost anything</span>` : `<span class="uke">${tilesWithCounts(o.tiles, 10)}</span>`}</td></tr>` : ''}`).join('')}
+    </tbody></table></div>`;
+  }
+
+  function feedbackHTML(f) {
+    const hinted = f.hinted ? ` <span class="muted">(${term('tishi')})</span>` : '';
+    if (f.kind === 'missedHu') return `<li class="bad">You could have won (${term('hu')}, ${fanTxt(f.fan)}) with ${tileTerm(f.tile)}! Check for 胡 before discarding.</li>`;
+    if (f.kind === 'missedKong') return `<li class="ok">You could have declared ${term(f.type)} ${tileTerm(f.tile)}: it doesn't hurt your hand and you draw an extra tile.</li>`;
+    if (f.kind === 'claim') {
+      const name = (t) => term({ hu: 'hu', gang: 'gang', peng: 'peng', chi: 'chi', pass: 'guo' }[t]);
+      const step = (e) => (!e ? '' : e.routeBefore != null && e.routeAfter != null && e.type !== 'hu'
+        ? ` (${termHTML('目标', 'mùbiāo', 'route')} ${awayTxt(e.routeBefore)} → ${awayTxt(e.routeAfter)})`
+        : e.type !== 'hu' && e.after != null ? ` (${term('xiangting')} ${e.before} → ${e.after})` : '');
+      if (f.ok) return `<li class="good">${name(f.type)} ${tileTerm(f.tile)}: ${termHTML('好', 'hǎo', 'good')} ✓${step(f.ev)}${hinted}</li>`;
+      if (f.missed) return `<li class="${f.type === 'hu' ? 'bad' : 'ok'}">You passed on ${tileTerm(f.tile)}; ${name(f.type)} was better${step(f.ev)}.</li>`;
+      return `<li class="ok">${name(f.type)} ${tileTerm(f.tile)}${step(f.ev)}: ${f.rec.type === 'pass' ? `passing was better – it didn't bring you closer${f.type !== 'hu' ? ' and opens your hand' : ''}` : `${name(f.rec.type)} was better${step(f.rec)}`}.</li>`;
+    }
+    // discard
+    const m = f.mine, b = f.best;
+    const val = b.routeDist != null;
+    const describe = (o) => (val
+      ? (o.valid > 0 ? `${term('ting')} ${o.valid} tiles worth enough 番` : o.route ? `${routeLabel(o.route)} ${awayTxt(o.routeDist)}${o.routeUke ? `, ${o.routeUke} tiles bring it closer` : ''}` : `${term('xiangting')} ${o.shanten}`)
+      : `${o.shanten > 0 ? `${term('xiangting')} ${o.shanten}, ` : ''}${o.ukeire} ${term('jinzhang')} ${tilesWithCounts(o.tiles, 6)}`);
+    if (f.ok) {
+      if (f.defence) return `<li class="good">${term('dapai')} ${tileTerm(f.tile)}: safe play ✓ – you're far from ready and someone looks ${term('tingpai')}.${hinted}</li>`;
+      return `<li class="good">${term('dapai')} ${tileTerm(f.tile)}: ${termHTML('好', 'hǎo', 'good')} ✓ ${describe(m)}${hinted}</li>`;
+    }
+    const risky = f.risky ? `<br>⚠ Risky too: someone looks ready. Safer: ${tileTerm(f.safest.tile)}.` : '';
+    return `<li class="${f.close ? 'ok' : 'bad'}">${term('dapai')} ${tileTerm(f.tile)}: ${describe(m)}.<br>Better: ${f.bestTiles.map(tileTerm).join(' / ')}: ${describe(b)}.${risky}</li>`;
+  }
+
   function coachHTML() {
     const g = play.game;
     const on = settings.coach;
+    const show = revealed();
+    const hintBtn = `<button type="button" class="btn small-btn" data-act="hint">${btnLabel('提示', 'tíshì', 'hint')}</button>`;
     let body = '';
+    const wanted = rulesOf(settings.rules);
+    if (wanted.id !== g.rules.id) {
+      body += `<p class="rules-note">Rules for new games: ${termHTML(wanted.short.zh, wanted.short.py, wanted.en)}. <button type="button" class="btn small-btn" data-act="newrules">Start one now</button></p>`;
+    }
     if (on && !play.result) {
       const adv = play.advice;
       if (adv && adv.kind === 'turn') {
         if (adv.canHu) {
-          body += `<p class="coach-big good">${termHTML('可以胡', 'kěyǐ hú', 'you can win')}! Press ${term('hu')}.</p>`;
+          body += `<p class="coach-big good">${termHTML('可以胡', 'kěyǐ hú', 'you can win')}! ${fanTxt(adv.huScore.fan)}. Press ${term('hu')}.</p>`;
         } else {
+          if (adv.huScore && !adv.huScore.ok) body += `<p class="warn">Your hand is complete, but only ${fanTxt(adv.huScore.fan)}. ${g.rules.short.zh} needs ${fanTxt(minFan())} to win (${termHTML('起和', 'qǐ hú', 'minimum to declare a win')}).</p>`;
+          body += threatsHTML(adv.threats);
           const best = adv.ranked[0];
-          const tops = [];
-          for (const r of adv.ranked) { if (tops.length >= 3) break; tops.push(r); }
-          body += `<p class="coach-big">${best.shanten === 0 ? `${term('dapai')} ${adv.bestTiles.map(tileTerm).join(' / ')} → ${term('tingpai')}!` : `${termHTML('建议', 'jiànyì', 'suggestion')}: ${term('dapai')} ${adv.bestTiles.map(tileTerm).join(' / ')}`}</p>`;
-          body += optionsTable(tops);
-          if (best.shanten === 0) {
-            const w = best.tiles;
-            body += `<p class="small">Then you ${term('ting')}: ${w.map((x) => `${tileHTML(x.tile, { size: 'xs', label: false })}<span class="cnt">×${x.count}</span>`).join(' ')}</p>`;
+          if (!show) {
+            body += `<p class="coach-big">${term('xiangting')}: <b>${adv.handShanten}</b></p><p class="small">Pick your discard, then see the review – or ask for a ${term('tishi')}.</p>${hintBtn}`;
+          } else {
+            const sugg = `${term('dapai')} ${adv.bestTiles.map(tileTerm).join(' / ')}`;
+            body += `<p class="coach-big">${best.shanten === 0 && (!needsValue() || best.valid > 0) ? `${sugg} → ${term('tingpai')}!` : `${termHTML('建议', 'jiànyì', 'suggestion')}: ${sugg}`}</p>`;
+            if (adv.fold) body += `<p class="small">Or defend: ${term('dapai')} ${tileTerm(adv.safest.tile)} ${dangerDot(adv.safest.danger)} – you're ${best.routeDist != null ? awayTxt(best.routeDist) : `${best.shanten} steps`} from ready, so dealing in costs more than you're likely to win.</p>`;
+            if (needsValue() && adv.routes && adv.routes.length) {
+              const seen = new Set();
+              const rs = adv.routes.filter((r) => { const k = r.T.keys.join(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3);
+              body += `<p class="small">${termHTML('目标', 'mùbiāo', 'routes: patterns worth enough 番 to win')}: ${rs.map((r) => `${routeLabel(r.T)} (${awayTxt(r.d)})`).join(' · ')}</p>`;
+            }
+            const tops = adv.ranked.slice(0, 3);
+            const hasThreat = adv.threats.some((th) => th.level >= 1);
+            body += optionsTable(tops, { danger: hasThreat, route: needsValue() });
+            if (best.shanten === 0 && best.waits) body += `<p class="small">Then you ${term('ting')}:</p>${waitsHTML(best.waits)}`;
+            if (adv.goodKongs.length) body += `<p class="small">You can also declare a ${term('gang')}: it doesn't hurt your hand.</p>`;
           }
-          if (adv.angang.length || adv.jiagang.length) body += `<p class="small">You can also declare a ${term('gang')}.</p>`;
         }
       } else if (adv && adv.kind === 'claim') {
-        const r = adv.rec;
-        const name = { hu: '胡', gang: '杠', peng: '碰', chi: '吃', pass: '过' }[r.type];
-        const key = { hu: 'hu', gang: 'gang', peng: 'peng', chi: 'chi', pass: 'guo' }[r.type];
-        let why = '';
-        if (r.type === 'hu') why = 'This tile completes your hand.';
-        else if (r.type === 'pass') {
-          const e = adv.evals.filter((x) => x.type !== 'hu');
-          why = e.length ? `Claiming doesn't bring you closer: ${term('xiangting')} stays ${e[0].before}${e.some((x) => x.after > x.before) ? ' or gets worse' : ''}. Keeping your hand concealed keeps ${term('menqing')} possible.` : '';
+        if (!show) {
+          body += `<p class="coach-big">${termHTML('要不要', 'yào bu yào', 'take it or not?')}</p><p class="small">Decide whether to claim ${tileTerm(adv.tile)} – or ask for a ${term('tishi')}.</p>${hintBtn}`;
         } else {
-          why = `${term('xiangting')} ${r.before} → ${r.after}${r.value ? `. A ${term('kezi')} of this tile also scores ${term('fan')}.` : '.'}`;
+          const r = adv.rec;
+          const name = { hu: '胡', gang: '杠', peng: '碰', chi: '吃', pass: '过' }[r.type];
+          const key = { hu: 'hu', gang: 'gang', peng: 'peng', chi: 'chi', pass: 'guo' }[r.type];
+          let why = '';
+          if (r.type === 'hu') why = `This tile completes your hand${play.pending.opts.huScore ? ` (${fanTxt(play.pending.opts.huScore.fan)})` : ''}.`;
+          else if (r.type === 'pass') {
+            const e = adv.evals.filter((x) => x.type !== 'hu');
+            if (e.length) {
+              why = needsValue()
+                ? `Claiming doesn't bring a scoring ${termHTML('目标', 'mùbiāo', 'route')} closer.`
+                : `Claiming doesn't bring you closer: ${term('xiangting')} stays ${e[0].before}${e.some((x) => x.after > x.before) ? ' or gets worse' : ''}.`;
+              if (adv.concealed) why += ` Staying concealed keeps ${needsValue() ? term(g.rules.id === 'guobiao' ? 'gb_menqianqing' : 'hk_menqing') : term('menqing')} possible.`;
+            }
+          } else if (r.routeBefore != null) {
+            why = `${termHTML('目标', 'mùbiāo', 'route')}: ${awayTxt(r.routeBefore)} → ${awayTxt(r.routeAfter)}; ${term('xiangting')} ${r.before} → ${r.after}.`;
+          } else {
+            why = `${term('xiangting')} ${r.before} → ${r.after}${r.value ? `. A ${term('kezi')} of this tile also scores ${term('fan')}.` : '.'}`;
+          }
+          body += `<p class="coach-big">${termHTML('建议', 'jiànyì', 'suggestion')}: ${termHTML(name, MJ.TERMS[key].py, MJ.TERMS[key].en)}</p><p class="small">${why}</p>`;
         }
-        body += `<p class="coach-big">${termHTML('建议', 'jiànyì', 'suggestion')}: ${termHTML(name, MJ.TERMS[key].py, MJ.TERMS[key].en)}</p><p class="small">${why}</p>`;
       } else {
         const p = g.players[0];
         if (p.hand.length % 3 === 1) {
           const st = MJ.Coach.status(g, 0);
-          if (st.shanten === 0) body += `<p class="coach-big good">${term('tingpai')}! ${term('ting')}: ${st.waits.map((w) => `${tileHTML(w.tile, { size: 'xs', label: false })}<span class="cnt">×${w.count}</span>`).join(' ')}</p>`;
+          body += threatsHTML(st.threats);
+          if (st.shanten === 0) body += `<p class="coach-big good">${term('tingpai')}! ${term('ting')}:</p>${waitsHTML(st.waits)}`;
           else body += `<p class="coach-big">${term('xiangting')}: <b>${st.shanten}</b></p><p class="small">${st.shanten} useful tile${st.shanten > 1 ? 's' : ''} away from ${term('tingpai')}.</p>`;
+          if (st.routes && st.routes.length && (st.shanten > 0 || st.waits.every((w) => !w.ok))) {
+            body += `<p class="small">${termHTML('目标', 'mùbiāo', 'routes: patterns worth enough 番 to win')}: ${st.routes.slice(0, 2).map((r) => `${routeLabel(r.T)} (${awayTxt(r.d)})`).join(' · ')}</p>`;
+          }
         }
       }
       if (play.feedback.length) {
-        body += `<h3>${termHTML('回顾', 'huígù', 'review of your discards')}</h3><ul class="feedback">${play.feedback.map((f) => {
-          if (f.ok) return `<li class="good">${term('dapai')} ${tileTerm(f.tile)}: ${termHTML('好', 'hǎo', 'good')} ✓</li>`;
-          return `<li class="${f.close ? 'ok' : 'bad'}">${term('dapai')} ${tileTerm(f.tile)}: ${f.mine.ukeire} ${term('jinzhang')}${f.mine.shanten > f.best.shanten ? ` (${term('xiangting')} ${f.mine.shanten})` : ''}. Better: ${f.bestTiles.map(tileTerm).join(' / ')}, ${f.best.ukeire} ${term('jinzhang')}${f.mine.shanten > f.best.shanten ? ` (${term('xiangting')} ${f.best.shanten})` : ''}.</li>`;
-        }).join('')}</ul>`;
+        body += `<h3>${termHTML('回顾', 'huígù', 'review of your choices')}</h3><ul class="feedback">${play.feedback.map(feedbackHTML).join('')}</ul>`;
       }
     } else if (!on) {
       body += `<p class="small">The coach is off. Turn it on to see suggestions.</p>`;
@@ -935,8 +1081,21 @@
       ${body}
       <h3>${termHTML('牌局记录', 'páijú jìlù', 'game log')}</h3>
       <ul class="log">${log || '<li class="small">…</li>'}</ul>
-      <button type="button" class="btn ghost small-btn" data-act="newmatch">${play.confirmNew ? 'Tap again to start over' : btnLabel('新对局', 'xīn duìjú', 'new game')}</button>
+      <div class="coach-foot">
+        <a class="btn ghost small-btn" href="#fans-${g.rules.id}">${btnLabel('番种表', 'fānzhǒng biǎo', 'scoring patterns')}</a>
+        <button type="button" class="btn ghost small-btn" data-act="newmatch">${play.confirmNew ? 'Tap again to start over' : btnLabel('新对局', 'xīn duìjú', 'new game')}</button>
+      </div>
     </aside>`;
+  }
+
+  /** How the payments were worked out, for the result screen. */
+  function paymentNote(res) {
+    const r = play.game.rules;
+    if (res.type !== 'win') return 'The wall ran out. Nobody pays.';
+    const f = res.score.fan;
+    if (r.id === 'guobiao') return `${r.short.zh}: everyone pays the base of 8 (底分); ${res.selfDraw ? 'on 自摸 everyone' : 'the discarder'} also pays the ${fanTxt(f)}.`;
+    if (r.id === 'hongkong') return `${r.short.zh}: ${fanTxt(Math.min(f, r.maxFan))} = ${MJ.HK_TABLE[Math.min(f, r.maxFan)]} points. ${res.selfDraw ? 'On 自摸 everyone pays in full.' : 'The discarder pays in full, the other two pay half.'}`;
+    return res.selfDraw ? 'On 自摸 everyone pays the 番.' : 'The discarder pays the 番.';
   }
 
   function resultHTML() {
@@ -951,7 +1110,7 @@
       hand = groupsHTML(groups, res.tile);
       fans = fanList(res.score);
     } else {
-      head = `<h2 class="res-title">${term('liuju')}</h2><p class="res-how">The wall ran out. Nobody pays.</p>`;
+      head = `<h2 class="res-title">${term('liuju')}</h2>`;
     }
     const pay = [0, 1, 2, 3].map((s) => {
       const d = res.payments[s];
@@ -961,14 +1120,19 @@
       const p = play.game.players[s];
       return `<div class="other-hand"><span>${seatTerm(s)}</span><span class="hand-row">${tilesRow(p.hand.slice().sort((a, b) => a - b), { size: 'xs', label: false })}</span></div>`;
     }).join('');
+    const rv = play.handReview;
+    const good = rv.filter((f) => f.ok).length;
+    const review = rv.length ? `<details class="hand-review"><summary>${termHTML('回顾', 'huígù', 'review')} – your choices this hand: ${good} good, ${rv.length - good} to improve</summary><ul class="feedback">${rv.map(feedbackHTML).join('')}</ul></details>` : '';
     const dealerNote = res.dealerKept ? `${term('lianzhuang')}: the dealer stays.` : `The dealer passes to ${seatTerm(m.dealer)}.`;
     return `<div class="overlay" role="dialog" aria-modal="true" aria-label="Result">
       <div class="result">
         ${head}
         ${hand}
         ${fans}
+        <p class="small">${paymentNote(res)}</p>
         <div class="table-wrap"><table class="pay-table"><thead><tr><th></th><th class="num">${termHTML('本局', 'běn jú', 'this hand')}</th><th class="num">${term('fenshu')}</th></tr></thead><tbody>${pay}</tbody></table></div>
         <p class="small">${dealerNote}</p>
+        ${review}
         <details><summary>Everyone's hands</summary>${others}</details>
         <div class="res-actions">
           <button type="button" class="btn ghost" data-act="closeresult">See table</button>
@@ -984,7 +1148,7 @@
     const p = g.players[0];
     const { tiles, drawn } = myHandTiles();
     const myTurn = play.pending && play.pending.kind === 'turn';
-    const hints = settings.coach && myTurn && play.advice ? play.advice.bestTiles : [];
+    const hints = revealed() && myTurn && play.advice ? play.advice.bestTiles : [];
     let handHTML = tiles.map((t, i) => tileHTML(t, { btn: true, size: 'hand', cls: `${play.selected === i ? 'sel' : ''} ${hints.includes(t) ? 'hint' : ''}`, attrs: `data-act="pick" data-i="${i}" ${myTurn ? '' : 'aria-disabled="true"'}` })).join('');
     if (drawn != null) {
       const i = tiles.length;
@@ -992,6 +1156,7 @@
     }
     const myTurnNow = g.turn === 0 && !play.result;
     const bubble = play.bubbles[0];
+    const r = g.rules;
     app.innerHTML = `
       <div class="play">
         <div class="table">
@@ -1002,6 +1167,7 @@
             <div class="center-row">${term('quanfeng')} <b class="big-zh">${WIND[g.roundWind]}</b></div>
             <div class="center-row">${term('paiqiang')} <b>${g.wallCount}</b></div>
             <div class="center-row small">${termHTML('第' + play.match.handNo + '局', 'dì ' + play.match.handNo + ' jú', 'hand number ' + play.match.handNo)}</div>
+            <div class="center-row small">${termHTML(r.short.zh, r.short.py, r.en)}${r.minFan > 1 ? ` · ${termHTML(r.minFan + '番起和', r.minFan + ' fān qǐ hú', 'you need at least ' + r.minFan + ' 番 to win')}` : ''}</div>
           </div>
           <section class="seat me ${myTurnNow ? 'turn' : ''}" data-seat="0">
             ${seatHead(0)}
@@ -1019,6 +1185,29 @@
       ${play.result && !play.hideResult ? resultHTML() : ''}
       ${play.result && play.hideResult ? `<div class="float-next"><button type="button" class="btn primary" data-act="showresult">Show result</button></div>` : ''}`;
     play.animated = g.eventId;
+  }
+
+  // ---------------- 番 reference ----------------
+  function renderFans(arg) {
+    const id = MJ.RULESETS[arg] ? arg : settings.rules;
+    const r = rulesOf(id);
+    const rows = MJ.FAN_TABLES[id] || [];
+    const groups = [];
+    for (const row of rows) {
+      let g = groups[groups.length - 1];
+      if (!g || g.fan !== row.fan) groups.push(g = { fan: row.fan, rows: [] });
+      g.rows.push(row);
+    }
+    const pay = id === 'guobiao' ? 'Payment: everybody pays a base of 8 (底分); the discarder – or everybody, on 自摸 – also pays the hand\'s 番. Patterns that another pattern already includes are not counted twice (不计).'
+      : id === 'hongkong' ? `Payment: the 番 are looked up in a table (${[3, 4, 5, 6, 7, 8, 9, 10].map((f) => `${f}→${MJ.HK_TABLE[f]}`).join(', ')}). The discarder pays in full and the other two pay half; on 自摸 everybody pays in full.`
+        : 'Payment: the discarder pays the total 番; on 自摸 everybody pays it.';
+    app.innerHTML = `
+      <h1 class="page-title">${termHTML('番种表', 'fānzhǒng biǎo', 'table of scoring patterns')} <span class="sub">Scoring patterns</span></h1>
+      <nav class="tabs" aria-label="Rules">${Object.values(MJ.RULESETS).map((x) => `<a class="tab ${x.id === id ? 'on' : ''}" href="#fans-${x.id}">${btnLabel(x.short.zh, x.short.py, x.short.en)}</a>`).join('')}</nav>
+      <p>${esc(r.about)}</p>
+      <p class="small">${pay}</p>
+      ${groups.map((g) => `<h2 class="fan-group">${g.fan >= 10 && id === 'hongkong' ? termHTML('爆棚', 'bàopéng', 'limit hand') : fanTxt(g.fan)}</h2>
+        <ul class="words fans">${g.rows.map((row) => { const t = MJ.TERMS[row.key]; return `<li class="word"><span class="w-zh">${t.zh}</span><span class="w-py">${t.py}</span><span class="w-en">${esc(t.en)}</span><button type="button" class="say" data-act="say" data-zh="${esc(t.zh)}" aria-label="Say ${esc(t.zh)}">${SPEAKER}</button></li>`; }).join('')}</ul>`).join('')}`;
   }
 
   // ---------------- global events ----------------
@@ -1049,6 +1238,7 @@
       settings[el.dataset.pref] = el.type === 'checkbox' ? el.checked : el.value;
       saveSettings();
       if (view === 'play') renderPlay();
+      if (view === 'prefs' && el.dataset.pref === 'rules') renderPrefs();
     }
   });
 
@@ -1134,6 +1324,8 @@
         const r = play.nextHand; play.nextHand = null; if (r) r();
         break;
       }
+      case 'hint': play.hint = true; renderPlay(); break;
+      case 'newrules': play.confirmNew = false; startMatch(null); break;
       case 'closeresult': play.hideResult = true; renderPlay(); break;
       case 'showresult': play.hideResult = false; renderPlay(); break;
       case 'newmatch': {

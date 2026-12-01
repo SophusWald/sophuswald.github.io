@@ -501,3 +501,38 @@ summary { cursor: pointer; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---- coach: think-first, routes, waits with 番, danger ---- */
+.muted { color: var(--muted); font-weight: 400; }
+.warn { margin: 4px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--lacquer-soft); color: var(--ink); font-size: var(--step--1); }
+.rules-note { margin: 0; padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--brass); font-size: var(--step--1); }
+.rules-note .small-btn { margin: 4px 0 0; }
+.tc { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; white-space: nowrap; }
+.tc .cnt { margin-right: 0; }
+.tc small { color: var(--muted); font-size: 0.78rem; }
+.waits { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.waits .tc { padding: 2px 6px; border-radius: 8px; background: var(--good-soft); }
+.waits .tc.low { background: transparent; border: 1px dashed var(--line); opacity: 0.75; }
+.opt-table .uke { display: inline-flex; flex-wrap: wrap; vertical-align: middle; }
+.opt-table td { vertical-align: middle; }
+.danger { display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: 50%; font-size: 0.78rem; font-weight: 600; }
+.danger.d1 { background: var(--good-soft); color: var(--good); }
+.danger.d2 { background: color-mix(in srgb, var(--ok) 22%, transparent); color: var(--ok); }
+.danger.d3 { background: var(--bad-soft); color: var(--bad); }
+.coach-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+.coach-foot .small-btn { margin-top: 8px; }
+.feedback li br + * { margin-top: 2px; }
+.hand-review { margin: 8px 0; }
+.hand-review summary, .result details summary { cursor: pointer; }
+.hand-review .feedback { margin-top: 8px; }
+
+/* ---- 番 reference ---- */
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+.tab { display: inline-grid; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; color: inherit; text-decoration: none; background: var(--surface); line-height: 1.25; }
+.tab.on { border-color: var(--lacquer); box-shadow: inset 0 0 0 1px var(--lacquer); }
+.fan-group { margin: 22px 0 4px; font-size: var(--step-1); font-family: var(--f-display); }
+.words.fans .w-en { grid-column: 1 / -2; }
+.opt-table .opt-main td { border-bottom: 0; padding-bottom: 0; }
+.opt-table .opt-uke td { padding-top: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.opt-table .uke { gap: 2px 0; }
+.opt-table .opt-uke .muted { font-size: var(--step--1); }

@@ -108,13 +108,51 @@
       return u.map((x) => Math.max(0, x));
     }
 
+    /** How many copies of `tile` are face-up on the table (rivers and melds). */
+    visibleCount(tile) {
+      let n = 0;
+      for (const q of this.players) {
+        for (const d of q.discards) if (!d.claimed && d.tile === tile) n++;
+        for (const m of q.melds) for (const t of m.tiles) if (t === tile) n++;
+      }
+      return n;
+    }
+
+    /** Score `seat` winning with `tile` (null if the hand isn't complete). score.ok = reaches the rules' minimum 番. */
+    winScore(seat, tile, { selfDraw, gangShang = false, qiangGang = false }) {
+      const p = this.players[seat];
+      const c = this.counts(seat);
+      if (!selfDraw) c[tile]++;
+      if (!MJ.isWinningCounts(c, p.melds.length, this.rules)) return null;
+      const others = this.visibleCount(tile) - (selfDraw ? 0 : 1); // the winning discard itself doesn't count
+      const s = MJ.score({
+        concealed: c, melds: p.melds, winTile: tile, selfDraw, seatWind: p.seatWind, roundWind: this.roundWind,
+        gangShang, qiangGang, haidi: this.wall.length === 0 && !gangShang, juezhang: others >= 3, rules: this.rules,
+      });
+      if (!s) return null;
+      s.ok = s.fan >= (this.rules.minFan || 1);
+      return s;
+    }
+
+    /** Score a hypothetical win: 13-tile counts `c13` + tile `w` (for the coach and AI; ignores 绝张 / 海底). */
+    scoreIf(seat, c13, w, selfDraw) {
+      const p = this.players[seat];
+      const c = c13.slice(); c[w]++;
+      if (!MJ.isWinningCounts(c, p.melds.length, this.rules)) return null;
+      const s = MJ.score({ concealed: c, melds: p.melds, winTile: w, selfDraw, seatWind: p.seatWind, roundWind: this.roundWind, rules: this.rules });
+      if (s) s.ok = s.fan >= (this.rules.minFan || 1);
+      return s;
+    }
+
     /** Options for the player whose turn it is. `drew` = they just drew (not after 吃/碰). */
-    turnOptions(seat, drew) {
+    turnOptions(seat, drew, afterKong = false) {
       const p = this.players[seat];
       const c = this.counts(seat);
       const opts = { canHu: false, angang: [], jiagang: [] };
       if (!drew) return opts;
-      opts.canHu = MJ.isWinningCounts(c, p.melds.length, this.rules);
+      const sc = this.winScore(seat, p.lastDrawn, { selfDraw: true, gangShang: afterKong });
+      opts.huScore = sc;
+      opts.canHu = !!(sc && sc.ok);
       if (this.wall.length > 0) {
         for (let t = 0; t < 34; t++) if (c[t] === 4) opts.angang.push(t);
         for (const m of p.melds) if (m.type === 'peng' && c[m.tiles[0]]) opts.jiagang.push(m.tiles[0]);
@@ -128,9 +166,9 @@
       const c = this.counts(seat);
       const opts = { hu: false, peng: false, gang: false, chi: [] };
       if (this.rules.allowDiscardWin) {
-        c[tile]++;
-        opts.hu = MJ.isWinningCounts(c, p.melds.length, this.rules);
-        c[tile]--;
+        const sc = this.winScore(seat, tile, { selfDraw: false });
+        opts.huScore = sc;
+        opts.hu = !!(sc && sc.ok);
       }
       opts.peng = c[tile] >= 2;
       opts.gang = c[tile] >= 3 && this.wall.length > 0;
@@ -209,21 +247,12 @@
     }
 
     /** Build the result of a win. */
-    finishWin(winner, { tile, from = null, selfDraw, gangShang = false, haidi = false, qiangGang = false }) {
+    finishWin(winner, { tile, from = null, selfDraw, gangShang = false, qiangGang = false }) {
       const p = this.players[winner];
+      const score = this.winScore(winner, tile, { selfDraw, gangShang, qiangGang });
       const concealed = this.counts(winner);
       if (!selfDraw) concealed[tile]++;
-      const score = MJ.scoreHand({
-        concealed, melds: p.melds, selfDraw, seatWind: p.seatWind, roundWind: this.roundWind,
-        gangShang, haidi, qiangGang, rules: this.rules,
-      });
-      const payments = [0, 0, 0, 0];
-      if (selfDraw) {
-        for (let s = 0; s < 4; s++) if (s !== winner) { payments[s] -= score.fan; payments[winner] += score.fan; }
-      } else {
-        payments[from] -= score.fan;
-        payments[winner] += score.fan;
-      }
+      const payments = MJ.payments(this.rules, score, winner, from, selfDraw);
       const ev = this.emit({ type: 'hu', seat: winner, tile, from, selfDraw });
       return { type: 'win', winner, from, tile, selfDraw, score, payments, concealedTiles: MJ.fromCounts(concealed), melds: p.melds, eventId: ev.id };
     }
@@ -258,7 +287,7 @@
       game.turn = cur;
       if (hooks.turnStart) hooks.turnStart({ cur, drew, afterKong });
       const p = game.players[cur];
-      const opts = game.turnOptions(cur, drew);
+      const opts = game.turnOptions(cur, drew, afterKong);
       const act = await agents[cur].turn(game, cur, opts);
       check();
 
@@ -284,10 +313,9 @@
         if (game.rules.robKong) {
           for (let k = 1; k <= 3; k++) {
             const s = (cur + k) % 4;
-            const c = game.counts(s);
-            c[act.tile]++;
-            if (MJ.isWinningCounts(c, game.players[s].melds.length, game.rules)) {
-              const res = await agents[s].claim(game, s, act.tile, cur, { hu: true, peng: false, gang: false, chi: [], any: true, robKong: true });
+            const sc = game.winScore(s, act.tile, { selfDraw: false, qiangGang: true });
+            if (sc && sc.ok) {
+              const res = await agents[s].claim(game, s, act.tile, cur, { hu: true, huScore: sc, peng: false, gang: false, chi: [], any: true, robKong: true });
               check();
               if (res.type === 'hu') {
                 const m = game.players[cur].melds.find((x) => x.type === 'jiagang' && x.tiles[0] === act.tile);

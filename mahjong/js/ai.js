@@ -1,6 +1,7 @@
-/* Computer opponents and the coach (教练) that advises the human player. */
+/* Computer opponents, defence (danger estimates) and the coach (教练) that advises the human player. */
 (function (root) {
   const MJ = (root.MJ = root.MJ || {});
+  const needsValue = (rules) => (rules.minFan || 1) > 1;
 
   function isValueHonor(game, seat, t) {
     if (t >= 31) return true;
@@ -8,7 +9,7 @@
     return false;
   }
 
-  /** Best discard for a 3k+2 hand, with tie-breaks that favour keeping value honors and live tiles. */
+  /** Best discard by efficiency (向听, then 进张), with tie-breaks that favour keeping value honors and live tiles. */
   function bestDiscards(game, seat) {
     const p = game.players[seat];
     const c = game.counts(seat);
@@ -27,6 +28,93 @@
     return opts;
   }
 
+  /** Discards ranked for this rule set: efficiency for basic rules, routes to enough 番 otherwise. */
+  function rankDiscards(game, seat, withWaits = false) {
+    if (needsValue(game.rules)) return MJ.Plan.rank(game, seat);
+    const ranked = bestDiscards(game, seat);
+    if (!withWaits) return ranked;
+    const c = game.counts(seat);
+    for (const o of ranked) {
+      if (o.shanten !== 0) continue;
+      c[o.tile]--;
+      o.waits = MJ.Plan.waitScores(game, seat, c);
+      o.valid = o.waits.reduce((a, w) => a + w.count, 0);
+      c[o.tile]++;
+    }
+    return ranked;
+  }
+
+  /** Two ranked options are "as good" as each other (both count as correct). */
+  function sameValue(a, b, rules) {
+    if (a.shanten !== b.shanten) return false;
+    if (needsValue(rules)) return (a.valid > 0) === (b.valid > 0) && a.routeDist === b.routeDist && (a.valid > 0 ? a.valid === b.valid : a.routeUke === b.routeUke);
+    return a.ukeire === b.ukeire;
+  }
+
+  // ---------------- defence ----------------
+  /**
+   * What the table shows about each opponent of `seat` (visible information only – no peeking).
+   * level 0 = nothing special, 1 = getting close, 2 = probably ready (听牌).
+   */
+  function threats(game, seat) {
+    const out = [];
+    for (let s = 0; s < 4; s++) {
+      if (s === seat) continue;
+      const q = game.players[s];
+      const n = q.melds.length;
+      const reasons = [];
+      let level = 0;
+      if (n >= 3) { level = 2; reasons.push('melds'); } else if (n === 2 && game.wallCount < 50) { level = 1; reasons.push('melds'); }
+      let flushSuit = null;
+      if (n >= 2) {
+        const suits = new Set(q.melds.flatMap((m) => m.tiles).filter((t) => t < 27).map((t) => Math.floor(t / 9)));
+        if (suits.size === 1) {
+          flushSuit = [...suits][0];
+          level = Math.max(level, n >= 3 || game.wallCount < 40 ? 2 : 1);
+          reasons.push('flush');
+        }
+      }
+      if (game.wallCount < 16 && level < 2) { level++; reasons.push('late'); }
+      out.push({ seat: s, level, reasons, flushSuit, melds: n });
+    }
+    return out;
+  }
+
+  /** How dangerous discarding `t` is for `seat` against one opponent (0 = safe … 1 = very dangerous). */
+  function dangerAgainst(game, seat, t, th, unseen) {
+    const q = game.players[th.seat];
+    if (q.discards.some((d) => d.tile === t)) return 0.15; // they let it go before (no furiten in Chinese rules, but still unlikely)
+    let d;
+    if (t >= 27) d = unseen[t] === 0 ? 0 : unseen[t] === 1 ? 0.2 : 0.45;
+    else {
+      const n = t % 9;
+      d = n === 0 || n === 8 ? 0.45 : n === 1 || n === 7 ? 0.6 : 0.8;
+      if (unseen[t] === 0) d *= 0.7; // nobody can hold it for a pair wait
+    }
+    if (th.flushSuit != null) {
+      if (t < 27 && Math.floor(t / 9) === th.flushSuit) d = Math.min(1, d * 1.5);
+      else if (t < 27) d *= 0.3;
+      else d = Math.min(1, d * 1.2);
+    }
+    return d;
+  }
+
+  /** Overall danger of discarding `t`, weighted by how threatening each opponent looks. */
+  function danger(game, seat, t, ths = threats(game, seat), unseen = game.unseenFor(seat)) {
+    let worst = 0;
+    for (const th of ths) if (th.level) worst = Math.max(worst, dangerAgainst(game, seat, t, th, unseen) * (th.level === 2 ? 1 : 0.6));
+    return worst;
+  }
+
+  /** Should `seat` give up on winning and play safe? (far from ready while someone is probably ready) */
+  function shouldFold(game, seat, ranked, ths) {
+    if (!ths.some((th) => th.level >= 2)) return false;
+    const best = ranked[0];
+    const far = needsValue(game.rules) ? Math.min(best.routeDist, 99) : best.shanten;
+    return far >= 2;
+  }
+
+  // ---------------- claims ----------------
   /** Shanten after taking a meld and making the best discard. */
   function shantenAfterClaim(c, exposed, rules) {
     let best = 99;
@@ -41,6 +129,7 @@
 
   /** Evaluate each possible claim. Returns [{type, pair?, before, after, good, value}] */
   function evaluateClaims(game, seat, tile, opts) {
+    if (needsValue(game.rules)) return MJ.Plan.evaluateClaims(game, seat, tile, opts);
     const p = game.players[seat];
     const c = game.counts(seat);
     const exposed = p.melds.length;
@@ -69,36 +158,50 @@
     return out;
   }
 
+  function recommendClaim(evals) {
+    for (const type of ['hu', 'gang', 'peng', 'chi']) {
+      const g = evals.filter((e) => e.type === type && e.good).sort((a, b) => (a.routeAfter ?? a.after) - (b.routeAfter ?? b.after) || a.after - b.after);
+      if (g.length) return g[0];
+    }
+    return { type: 'pass' };
+  }
+
+  /** Would declaring this kong be a good idea? (it must not make the hand worse) */
+  function kongIsGood(game, seat, type, t, bestShanten, ranked) {
+    const p = game.players[seat];
+    const c = game.counts(seat);
+    if (type === 'angang') { c[t] -= 4; } else { c[t]--; }
+    const melds = type === 'angang' ? p.melds.concat([{ type: 'angang', tiles: [t, t, t, t] }])
+      : p.melds.map((m) => (m.type === 'peng' && m.tiles[0] === t ? { type: 'jiagang', tiles: [t, t, t, t] } : m));
+    const s = MJ.shanten(c, melds.length, game.rules);
+    if (s > bestShanten) return false;
+    // with a minimum 番, the kong must also keep the hand on (or as near to) its route
+    if (needsValue(game.rules) && ranked && ranked[0].routeDist < MJ.Plan.INF) {
+      return MJ.Plan.bestDistance(game, seat, c, melds, false) <= ranked[0].routeDist;
+    }
+    return true;
+  }
+
   const AI = {
     async turn(game, seat, opts) {
       if (opts.canHu) return { type: 'hu' };
-      const p = game.players[seat];
-      const ranked = bestDiscards(game, seat);
-      const bestS = ranked[0].shanten;
-      const c = game.counts(seat);
-      for (const t of opts.angang) {
-        c[t] -= 4;
-        const s = MJ.shanten(c, p.melds.length + 1, game.rules);
-        c[t] += 4;
-        if (s <= bestS) return { type: 'angang', tile: t };
-      }
-      for (const t of opts.jiagang) {
-        c[t]--;
-        const s = MJ.shanten(c, p.melds.length, game.rules);
-        c[t]++;
-        if (s <= bestS) return { type: 'jiagang', tile: t };
+      const ranked = rankDiscards(game, seat);
+      const bestS = Math.min(...ranked.map((r) => r.shanten));
+      for (const t of opts.angang) if (kongIsGood(game, seat, 'angang', t, bestS, ranked)) return { type: 'angang', tile: t };
+      for (const t of opts.jiagang) if (kongIsGood(game, seat, 'jiagang', t, bestS, ranked)) return { type: 'jiagang', tile: t };
+      const ths = threats(game, seat);
+      if (shouldFold(game, seat, ranked, ths)) {
+        const unseen = game.unseenFor(seat);
+        let best = ranked[0], bestD = 2;
+        for (const r of ranked) { const d = danger(game, seat, r.tile, ths, unseen); if (d < bestD - 1e-9) { bestD = d; best = r; } }
+        return { type: 'discard', tile: best.tile };
       }
       return { type: 'discard', tile: ranked[0].tile };
     },
 
     async claim(game, seat, tile, from, opts) {
-      const evals = evaluateClaims(game, seat, tile, opts);
-      const order = ['hu', 'gang', 'peng', 'chi'];
-      for (const type of order) {
-        const good = evals.filter((e) => e.type === type && e.good).sort((a, b) => a.after - b.after);
-        if (good.length) return { type, pair: good[0].pair };
-      }
-      return { type: 'pass' };
+      const rec = recommendClaim(evaluateClaims(game, seat, tile, opts));
+      return rec.type === 'pass' ? { type: 'pass' } : { type: rec.type, pair: rec.pair };
     },
   };
 
@@ -107,45 +210,50 @@
     /** Advice for the human on their own turn. */
     turnAdvice(game, seat, opts) {
       const p = game.players[seat];
-      const ranked = bestDiscards(game, seat);
+      const ranked = rankDiscards(game, seat, true);
       const best = ranked[0];
-      // every discard that ties for best is "correct"; show only the top two after tie-breaks
-      const tied = ranked.filter((r) => r.shanten === best.shanten && r.ukeire === best.ukeire).map((r) => r.tile);
-      const top = tied.slice(0, 2);
-      const c = game.counts(seat);
-      // shanten of the hand "before discarding" is the best achievable after a discard
+      const tied = ranked.filter((r) => sameValue(r, best, game.rules)).map((r) => r.tile);
+      const ths = threats(game, seat);
+      const unseen = game.unseenFor(seat);
+      for (const r of ranked) r.danger = danger(game, seat, r.tile, ths, unseen);
+      const fold = shouldFold(game, seat, ranked, ths);
+      const safest = ranked.slice().sort((a, b) => a.danger - b.danger)[0];
+      const kongs = opts.angang.map((t) => ({ type: 'angang', tile: t })).concat(opts.jiagang.map((t) => ({ type: 'jiagang', tile: t })))
+        .filter((k) => kongIsGood(game, seat, k.type, k.tile, Math.min(...ranked.map((r) => r.shanten)), ranked));
       return {
         kind: 'turn',
         canHu: opts.canHu,
+        huScore: opts.huScore || null,
         angang: opts.angang,
         jiagang: opts.jiagang,
+        goodKongs: kongs,
         shanten: best.shanten,
         ranked,
-        bestTiles: top,
+        bestTiles: tied.slice(0, 2),
         tiedTiles: tied,
-        handShanten: MJ.shanten(c, p.melds.length, game.rules),
+        threats: ths,
+        fold,
+        safest,
+        routes: needsValue(game.rules) ? MJ.Plan.routes(game, seat).slice(0, 8) : null,
+        handShanten: MJ.shanten(game.counts(seat), p.melds.length, game.rules),
       };
     },
 
     /** Advice when the human may claim a discard. */
     claimAdvice(game, seat, tile, opts) {
       const evals = evaluateClaims(game, seat, tile, opts);
-      let rec = { type: 'pass' };
-      for (const type of ['hu', 'gang', 'peng', 'chi']) {
-        const g = evals.filter((e) => e.type === type && e.good).sort((a, b) => a.after - b.after);
-        if (g.length) { rec = g[0]; break; }
-      }
-      return { kind: 'claim', tile, evals, rec, before: evals.length ? evals[0].before : null };
+      const rec = recommendClaim(evals);
+      return { kind: 'claim', tile, evals, rec, before: evals.length ? evals[0].before : null, concealed: game.players[seat].melds.every((m) => m.type === 'angang') };
     },
 
-    /** Status of a 13-tile (3k+1) hand: shanten and waits. */
+    /** Status of a 13-tile (3k+1) hand: shanten, waits with their 番, and table threats. */
     status(game, seat) {
       const p = game.players[seat];
       const c = game.counts(seat);
       const s = MJ.shanten(c, p.melds.length, game.rules);
-      const unseen = game.unseenFor(seat);
-      const res = { shanten: s };
-      if (s === 0) res.waits = MJ.waits(c, p.melds.length, game.rules).map((t) => ({ tile: t, count: unseen[t] }));
+      const res = { shanten: s, threats: threats(game, seat) };
+      if (s === 0) res.waits = MJ.Plan.waitScores(game, seat, c);
+      if (needsValue(game.rules)) res.routes = MJ.Plan.routes(game, seat).slice(0, 3);
       return res;
     },
 
@@ -155,13 +263,20 @@
       const mine = advice.ranked.find((r) => r.tile === tile);
       const best = advice.ranked[0];
       if (!mine) return null;
-      if (advice.tiedTiles.includes(tile)) return { ok: true, tile, mine, best };
-      // close enough: same shanten and ≥ 85% of the best ukeire
-      const close = mine.shanten === best.shanten && mine.ukeire >= best.ukeire * 0.85;
-      return { ok: false, close, tile, mine, best, bestTiles: advice.bestTiles };
+      const base = { kind: 'discard', tile, mine, best, bestTiles: advice.bestTiles };
+      // playing safe when the coach would fold counts as correct
+      if (advice.fold && mine.danger <= advice.safest.danger + 0.05) return { ...base, ok: true, defence: true };
+      if (advice.tiedTiles.includes(tile)) return { ...base, ok: true };
+      const close = mine.shanten === best.shanten && (best.routeDist != null
+        ? mine.routeDist === best.routeDist && (mine.valid > 0) === (best.valid > 0)
+        : mine.ukeire >= best.ukeire * 0.85);
+      const risky = advice.threats.some((th) => th.level >= 2) && mine.danger >= 0.6 && advice.safest.danger < 0.3;
+      return { ...base, ok: false, close, risky, safest: advice.safest };
     },
   };
 
   MJ.AI = AI;
   MJ.Coach = Coach;
+  MJ.Danger = { threats, danger, shouldFold };
+  MJ.rankDiscards = rankDiscards;
 })(typeof window !== 'undefined' ? window : globalThis);

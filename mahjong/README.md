@@ -22,7 +22,12 @@ Security is deliberately simple. PINs are stored hashed, an account locks for 15
 ## What's in it
 
 - **学习 Lessons:** tiles, sets, winning hands, game flow, waits (听牌), choosing discards (进张) and scoring (番). Each lesson ends with practice questions that are generated at random.
-- **对局 Play:** you against three computer players under basic Chinese rules (吃/碰/杠, 点炮 and 自摸, 七对). The 教练 coach shows 向听, suggests discards, recommends whether to claim, lists your waits and reviews each of your discards.
+- **对局 Play:** you against three computer players, with a choice of scoring (设置 Settings → 规则):
+  - **基础 Basic:** every complete hand wins; a few simple 番.
+  - **港式 Hong Kong:** 3 番 minimum, 10 番 limit, payments from a doubling table (半铳: discarder pays in full, the others half).
+  - **国标 Chinese Official (MCR):** all 81 番 except flowers, with the 不计 exclusions and 套算一次 for combined runs/triplets, the special hands (十三幺, 全不靠/七星不靠, 组合龙, 连七对 …) and an 8 番 minimum. Payment: 8 base from everyone, plus the 番 from the discarder (or everyone on 自摸).
+- **教练 Coach:** "think first" by default – you choose, then it reviews; tap 提示 for the suggestion. It shows 向听 and 进张 (which tiles, how many left), what each wait is worth in 番 (and which waits don't reach the minimum), routes to enough 番 (目标) under 港式/国标, warnings when an opponent looks ready (open melds, flush signs) with a danger column, and a review of discards, claims, missed wins and kongs – also for the whole hand on the result screen.
+- **番种表:** every scoring pattern of each rule set, with pinyin, English and audio.
 - **词汇 Words:** every tile name and term, with pinyin, English and speech.
 - Tap any Chinese word or tile to see the English and hear it spoken.
 
@@ -31,9 +36,12 @@ Security is deliberately simple. PINs are stored hashed, an account locks for 15
 | File | What it does |
 | --- | --- |
 | `js/tiles.js` | Tile ids 0–33, names, SVG tile faces, glossary (`TERMS`) |
-| `js/rules.js` | Rule sets, 向听/shanten, waits, 进张, win check, 番 scoring |
-| `js/game.js` | Wall, dealing, turns, claims and priority, kongs, payments, dealer/round rotation |
-| `js/ai.js` | Computer players and the coach |
+| `js/rules.js` | Rule sets, 向听/shanten (incl. 十三幺 and knitted shapes), waits, 进张, hand readings (`winForms`), basic 番 scoring, scorer registry |
+| `js/score-hk.js` | Hong Kong 番 and payments |
+| `js/score-gb.js` | 国标 81 番, exclusions and payments |
+| `js/game.js` | Wall, dealing, turns, claims and priority, kongs, minimum-番 win check, payments, dealer/round rotation |
+| `js/plan.js` | Routes (目标) to enough 番 for 港式/国标: distances, discard ranking, claim evaluation, waits with their 番 |
+| `js/ai.js` | Computer players (incl. folding when someone looks ready), danger estimates and the coach |
 | `js/lessons.js` | Lesson content and practice-question generators |
 | `js/sync.js` | Local storage + sync with `api/sync.php` (newer section wins) |
 | `js/ui.js` | Router, views, quizzes, game table, account settings |
@@ -44,10 +52,11 @@ Rules live in `RULESETS` in `js/rules.js`. A Hangzhou rule set (财神 wild tile
 ## Tests
 
 ```
-node test/rules.test.js     # hand analysis and scoring
-node test/lessons.test.js   # every practice-question generator
-node test/sim.test.js 100   # 100 computer-only hands, checking tile and score invariants
-node test/resume.test.js    # a hand restored from a mid-game save finishes identically
+node test/rules.test.js             # hand analysis and basic scoring
+node test/scoring.test.js           # Hong Kong and 国标 scoring and payments
+node test/lessons.test.js           # every practice-question generator
+node test/sim.test.js 100 guobiao   # 100 computer-only hands (basic|hongkong|guobiao): tile and score invariants
+node test/resume.test.js            # a hand restored from a mid-game save finishes identically
 ```
 
 Sync test (needs PHP): run the server on a throwaway copy, then the test:

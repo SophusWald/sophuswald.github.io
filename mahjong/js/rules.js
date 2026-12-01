@@ -4,17 +4,95 @@
 (function (root) {
   const MJ = (root.MJ = root.MJ || {});
 
-  // Rule sets. Only "basic" is playable for now; Hangzhou will be added as another entry.
+  // Rule sets. Each one names its scorer (MJ.SCORERS[id]), the minimum 番 to win and which special hand shapes exist.
+  // Hangzhou will be added as another entry once the house rules are known.
   const RULESETS = {
     basic: {
       id: 'basic',
-      zh: '基础规则', py: 'jīchǔ guīzé', en: 'Basic Chinese rules',
+      zh: '基础规则', py: 'jīchǔ guīzé', en: 'Basic rules',
+      short: { zh: '基础', py: 'jīchǔ', en: 'basic' },
+      about: 'Simple scoring: every complete hand wins, add up a few 番.',
       allowChi: true,
       allowDiscardWin: true, // 点炮 allowed
       sevenPairs: true,
       robKong: true,
+      minFan: 1,
+    },
+    hongkong: {
+      id: 'hongkong',
+      zh: '港式麻将', py: 'Gǎngshì májiàng', en: 'Hong Kong rules',
+      short: { zh: '港式', py: 'Gǎngshì', en: 'Hong Kong' },
+      about: 'You need at least 3 番 to win; 10 番 is the limit. Points double as the 番 go up.',
+      allowChi: true,
+      allowDiscardWin: true,
+      sevenPairs: false,
+      thirteenOrphans: true,
+      robKong: true,
+      minFan: 3,
+      maxFan: 10,
+    },
+    guobiao: {
+      id: 'guobiao',
+      zh: '国标麻将', py: 'guóbiāo májiàng', en: 'Chinese Official (MCR)',
+      short: { zh: '国标', py: 'guóbiāo', en: 'Chinese Official' },
+      about: 'The competition rules: 81 scoring patterns with exclusion rules. You need at least 8 番 to win (8番起和).',
+      allowChi: true,
+      allowDiscardWin: true,
+      sevenPairs: true,
+      thirteenOrphans: true,
+      knitted: true, // 全不靠 / 七星不靠 / 组合龙
+      robKong: true,
+      minFan: 8,
     },
   };
+
+  // ---------- special shapes ----------
+  const YAOJIU = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
+  /** The six knitted straights (组合龙): suit order [a,b,c] takes 147 / 258 / 369. */
+  const KNIT_PERMS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const knitTiles = (perm) => perm.flatMap((s, i) => [s * 9 + i, s * 9 + i + 3, s * 9 + i + 6]);
+  const KNITS = KNIT_PERMS.map(knitTiles);
+
+  function shantenThirteen(c) {
+    let kinds = 0, pair = 0;
+    for (const t of YAOJIU) if (c[t]) { kinds++; if (c[t] >= 2) pair = 1; }
+    return 13 - kinds - pair;
+  }
+  /** 全不靠: 14 different tiles from one knitted straight plus the honors. */
+  function shantenQuanbukao(c) {
+    let best = 13;
+    for (const k of KNITS) {
+      let n = 0;
+      for (const t of k) if (c[t]) n++;
+      for (let t = 27; t < 34; t++) if (c[t]) n++;
+      best = Math.min(best, 13 - Math.min(n, 14));
+    }
+    return best;
+  }
+  /** 组合龙 + one set + a pair. `bound`: skip perms that can't beat it. */
+  function shantenZuhelong(c, exposed, bound = 99) {
+    let best = bound;
+    if (exposed > 1) return best;
+    for (const k of KNITS) {
+      let missing = 0;
+      for (const t of k) if (!c[t]) missing++;
+      if (missing - 1 >= best) continue;
+      const rest = c.slice();
+      for (const t of k) if (rest[t]) rest[t]--;
+      best = Math.min(best, missing + shantenRegular(rest, exposed + 3));
+    }
+    return best;
+  }
+  function isThirteen(c) { return YAOJIU.every((t) => c[t] >= 1) && sumCounts(c) === 14 && YAOJIU.some((t) => c[t] === 2); }
+  function isQuanbukao(c) { return sumCounts(c) === 14 && shantenQuanbukao(c) === -1; }
+
+  /** Shanten for an "all triplets" hand (碰碰和): only triplets and pairs count. */
+  function shantenPungs(c, exposed = 0) {
+    let T = 0, P = 0;
+    for (let t = 0; t < 34; t++) { if (c[t] >= 3) T++; else if (c[t] === 2) P++; }
+    T = Math.min(T, 4 - exposed);
+    return 8 - 2 * (exposed + T) - Math.min(P, 5 - exposed - T);
+  }
 
   // ---------- counts helpers ----------
   function toCounts(tiles) {
@@ -28,6 +106,8 @@
     return out;
   }
   const sumCounts = (c) => c.reduce((a, b) => a + b, 0);
+
+  const ALL_TILES = Array.from({ length: 34 }, (_, t) => t);
 
   // ---------- 向听 (shanten) ----------
   const cache = new Map();
@@ -86,20 +166,27 @@
   /** Shanten of the concealed tiles `c` (counts) given `exposedMelds` already on the table.
    *  -1 = complete winning hand, 0 = 听牌 (ready), 1+ = tiles away from ready. */
   function shanten(c, exposedMelds = 0, rules = RULESETS.basic) {
-    const key = c.join('') + '|' + exposedMelds + (rules.sevenPairs ? 's' : '');
+    const key = c.join('') + '|' + exposedMelds + rules.id;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
     let s = shantenRegular(c, exposedMelds);
-    if (rules.sevenPairs && exposedMelds === 0 && sumCounts(c) >= 13) s = Math.min(s, shantenSevenPairs(c));
+    const n = sumCounts(c);
+    if (exposedMelds === 0 && n >= 13) {
+      if (rules.sevenPairs) s = Math.min(s, shantenSevenPairs(c));
+      if (rules.thirteenOrphans) s = Math.min(s, shantenThirteen(c));
+      if (rules.knitted) s = Math.min(s, shantenQuanbukao(c));
+    }
+    if (rules.knitted && n >= 10) s = shantenZuhelong(c, exposedMelds, s);
     if (cache.size > 200000) cache.clear();
     cache.set(key, s);
     return s;
   }
 
-  const isWinningCounts = (c, exposedMelds = 0, rules) => shanten(c, exposedMelds, rules) === -1;
+  const isWinningCounts = (c, exposedMelds = 0, rules = RULESETS.basic) => shanten(c, exposedMelds, rules) === -1;
 
-  /** Tiles that could possibly matter to a hand (neighbours of what you hold). */
-  function candidateTiles(c) {
+  /** Tiles that could possibly matter to a hand (neighbours of what you hold; everything when special shapes are possible). */
+  function candidateTiles(c, exposedMelds = 0, rules = RULESETS.basic) {
+    if ((rules.thirteenOrphans || rules.knitted) && exposedMelds <= (rules.knitted ? 1 : 0)) return ALL_TILES;
     const out = [];
     for (let t = 0; t < 34; t++) {
       if (t >= 27) { if (c[t]) out.push(t); continue; }
@@ -115,9 +202,9 @@
   }
 
   /** Tiles that complete a hand of 3k+1 tiles (what you are 听-ing for). */
-  function waits(c, exposedMelds = 0, rules) {
+  function waits(c, exposedMelds = 0, rules = RULESETS.basic) {
     const out = [];
-    for (const t of candidateTiles(c)) {
+    for (const t of candidateTiles(c, exposedMelds, rules)) {
       if (c[t] >= 4) continue;
       c[t]++;
       if (isWinningCounts(c, exposedMelds, rules)) out.push(t);
@@ -127,11 +214,11 @@
   }
 
   /** 进张: tiles that reduce the shanten of a 3k+1 hand, with how many are still unseen. */
-  function ukeire(c, exposedMelds, unseen, rules) {
+  function ukeire(c, exposedMelds, unseen, rules = RULESETS.basic) {
     const base = shanten(c, exposedMelds, rules);
     const tiles = [];
     let total = 0;
-    for (const t of candidateTiles(c)) {
+    for (const t of candidateTiles(c, exposedMelds, rules)) {
       if (c[t] >= 4) continue;
       c[t]++;
       const s = shanten(c, exposedMelds, rules);
@@ -245,7 +332,7 @@
       else if (suits.size === 1 && !hasHonor) items.push({ key: 'qingyise', fan: FAN.qingyise });
       else if (suits.size === 1 && hasHonor) items.push({ key: 'hunyise', fan: FAN.hunyise });
       if (ctx.gangShang) items.push({ key: 'gangshangkaihua', fan: FAN.gangshangkaihua });
-      if (ctx.haidi) items.push({ key: 'haidilaoyue', fan: FAN.haidilaoyue });
+      if (ctx.haidi && ctx.selfDraw) items.push({ key: 'haidilaoyue', fan: FAN.haidilaoyue });
       if (ctx.qiangGang) items.push({ key: 'qiangganghu', fan: FAN.qiangganghu });
     }
 
@@ -300,8 +387,95 @@
     return candidates[0];
   }
 
+  // ---------- shared helpers for the scorers ----------
+  /** A meld as a scoring set. */
+  function meldSet(m) {
+    if (m.type === 'chi') return { type: 'shunzi', tile: Math.min(...m.tiles), concealed: false, meld: true };
+    if (m.type === 'peng') return { type: 'kezi', tile: m.tiles[0], concealed: false, meld: true };
+    return { type: 'gang', gangType: m.type, tile: m.tiles[0], concealed: m.type === 'angang', meld: true };
+  }
+
+  /**
+   * Every way to read a complete hand, including where the winning tile sits (it matters for
+   * concealed triplets and wait patterns). Returns forms:
+   *   {form:'regular', pair, sets, win:{kind:'pair'|'shunzi'|'kezi', idx, pos}}
+   *   {form:'qidui'} {form:'shisanyao'} {form:'quanbukao'}
+   *   {form:'zuhelong', knit:[9 tiles], pair, sets, win}
+   */
+  function winForms(c, melds, winTile, selfDraw, rules) {
+    const forms = [];
+    const exposed = melds.length;
+    const meldSets = melds.map(meldSet);
+    function regular(counts, extra) {
+      for (const d of decompositions(counts)) {
+        if (d.sets.length + exposed + (extra ? 3 : 0) !== 4) continue;
+        const sets0 = d.sets.map((s) => ({ ...s, concealed: true }));
+        const places = [];
+        if (d.pair === winTile) places.push({ kind: 'pair' });
+        const seen = new Set();
+        sets0.forEach((s, idx) => {
+          let pos = -1;
+          if (s.type === 'kezi' && s.tile === winTile) pos = 0;
+          if (s.type === 'shunzi' && winTile >= s.tile && winTile <= s.tile + 2) pos = winTile - s.tile;
+          const k = s.type + s.tile + ':' + pos;
+          if (pos < 0 || seen.has(k)) return;
+          seen.add(k);
+          places.push({ kind: s.type, idx, pos });
+        });
+        if (!places.length) places.push(null); // winning tile is in the knitted part
+        for (const win of places) {
+          const sets = sets0.map((s) => ({ ...s }));
+          if (win && win.kind === 'kezi' && !selfDraw) sets[win.idx].concealed = false; // completed with a discard
+          forms.push({ form: extra ? 'zuhelong' : 'regular', knit: extra || undefined, pair: d.pair, sets: sets.concat(meldSets), win });
+        }
+      }
+    }
+    regular(c, null);
+    if (exposed === 0 && rules.sevenPairs && isSevenPairs(c)) forms.push({ form: 'qidui' });
+    if (exposed === 0 && rules.thirteenOrphans && isThirteen(c)) forms.push({ form: 'shisanyao' });
+    if (rules.knitted) {
+      if (exposed === 0 && isQuanbukao(c)) forms.push({ form: 'quanbukao' });
+      if (exposed <= 1) {
+        for (const k of KNITS) {
+          if (!k.every((t) => c[t])) continue;
+          const rest = c.slice();
+          for (const t of k) rest[t]--;
+          regular(rest, k);
+        }
+      }
+    }
+    return forms;
+  }
+
+  // Scorers register themselves here: SCORERS[rules.id](ctx) → {fan, items, form, decomposition} | null
+  const SCORERS = { basic: (ctx) => scoreHand(ctx) };
+  // Fan tables for the reference page / lessons: FAN_TABLES[id] = [{key, fan}]
+  const FAN_TABLES = { basic: Object.entries(FAN).map(([key, fan]) => ({ key, fan })) };
+  // How the score turns into payments: PAYERS[id](score, winner, from, selfDraw) → [4 numbers]
+  const PAYERS = {
+    basic(score, winner, from, selfDraw) {
+      const pay = [0, 0, 0, 0];
+      for (let s = 0; s < 4; s++) {
+        if (s === winner || (!selfDraw && s !== from)) continue;
+        pay[s] -= score.fan; pay[winner] += score.fan;
+      }
+      return pay;
+    },
+  };
+
+  /** Score a winning hand under ctx.rules. ctx = {concealed (counts incl. winning tile), melds, winTile, selfDraw,
+   *  seatWind, roundWind, gangShang, haidi, qiangGang, juezhang, rules} */
+  function score(ctx) {
+    const rules = ctx.rules || RULESETS.basic;
+    return (SCORERS[rules.id] || SCORERS.basic)({ melds: [], ...ctx, rules });
+  }
+  const payments = (rules, sc, winner, from, selfDraw) => (PAYERS[rules.id] || PAYERS.basic)(sc, winner, from, selfDraw);
+
   Object.assign(MJ, {
     RULESETS, FAN, toCounts, fromCounts, sumCounts, shanten, isWinningCounts, waits, ukeire,
     discardOptions, tileKeepValue, decompositions, isSevenPairs, scoreHand, candidateTiles,
+    shantenRegular, shantenSevenPairs, shantenThirteen, shantenQuanbukao, shantenZuhelong, shantenPungs,
+    YAOJIU, KNITS, KNIT_PERMS, isThirteen, isQuanbukao, winForms, meldSet,
+    SCORERS, FAN_TABLES, PAYERS, score, payments,
   });
 })(typeof window !== 'undefined' ? window : globalThis);
