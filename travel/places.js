@@ -160,6 +160,6 @@ window.TRIPS = [
   ["Zurich", "Rapperswil"],
   ["Zurich", "Wildhaus-Alt St. Johann"],
   ["Giverny", "Paris", "Zurich"],
-  ["Singapore", "Bintan", "Hanoi", "Mumbai"],
+  ["Singapore", "Bintan", "Hangzhou", "Hanoi", "Mumbai"],
   ["Rome", "Vatican City", "San Marino"],
 ];
