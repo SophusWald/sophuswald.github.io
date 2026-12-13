@@ -130,6 +130,7 @@ window.PLACES = [
   { city: "Chiang Mai", lat: 18.7904, lon: 98.9847 },
   { city: "Hanoi"},
   { city: "Mumbai"},
+  { city: "Neral"},
 ];
 
 // Trips: places visited on the same trip, in the order visited, oldest trip
@@ -160,6 +161,6 @@ window.TRIPS = [
   ["Zurich", "Rapperswil"],
   ["Zurich", "Wildhaus-Alt St. Johann"],
   ["Giverny", "Paris", "Zurich"],
-  ["Singapore", "Bintan", "Hangzhou", "Hanoi", "Mumbai"],
+  ["Singapore", "Bintan", "Hangzhou", "Hanoi", "Mumbai", "Neral"],
   ["Rome", "Vatican City", "San Marino"],
 ];
