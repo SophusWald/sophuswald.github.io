@@ -115,29 +115,6 @@
     <span class="dash" style="--c: var(--trip)">To/from where I lived</span>
   </div>
 
-  <section id="salesman" hidden>
-    <h2>My travelling salesman problem</h2>
-    <p id="tour-question"></p>
-    <p id="tour-result"></p>
-    <p id="continents"></p>
-    <details>
-      <summary>In what order?</summary>
-      <p id="tour-order"></p>
-    </details>
-    <details>
-      <summary>How close is it to optimal?</summary>
-      <p>I measure distances as the crow flies. I tried starting at different places, always going to
-        the nearest unvisited place. I shortened each tour by reversing sections (2-opt) and moving
-        individual stops. I also cut the best tour into four pieces, reconnected them in a different
-        order and repeated the local improvements 128 times. I kept the shortest tour I found.</p>
-      <p>For a lower bound, remove the starting point from any tour. What remains is a path through
-        all the other places. A minimum spanning tree costs at most as much as that path, and the two
-        cheapest edges from the start cost at most as much as the two I removed.</p>
-      <p>To tighten this bound, I add a penalty to each end of each edge. Every tour uses each place
-        exactly twice as an endpoint, so I can subtract twice the sum of the penalties afterwards.
-        I adjust the penalties to favour degree two and keep the best bound (the Held–Karp bound).</p>
-    </details>
-  </section>
 
   <h2>Fun facts</h2>
   <ul id="facts"></ul>
