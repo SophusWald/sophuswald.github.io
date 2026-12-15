@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 490 240">
+  <defs>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <circle cx="2" cy="2" r="1.25" fill="#11151c"/>
+    </pattern>
+    <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <circle cx="2" cy="2" r="1.1" fill="#264cff"/>
+    </pattern>
+    <g id="plug">
+      <path d="M-105-10Q-104-13-101-13L-68-18V18L-101 13Q-104 13-105 10Z" fill="#264cff"/>
+      <path d="M-98-13V13M-91-14V14M-84-15V15"/>
+      <path d="M-104 3-71 1V18L-103 13Z" fill="url(#shade)" stroke="none"/>
+      <path d="M-77-17Q-65-39-23-39H0V39H-23Q-65 39-77 17Z" fill="#264cff"/>
+      <path d="M-76 0Q-65 21-19 6L-9 7V39H-28Q-62 38-76 17Z" fill="url(#shade)" stroke="none"/>
+      <path d="M-76 14Q-52 37-13 28V39H-29Q-63 36-76 17Z" stroke="none"/>
+      <path d="M-64-20Q-52-30-33-31" stroke="white" stroke-width="3.5"/>
+      <path d="M-15-39Q-15-44-10-44H0V44H-10Q-15 44-15 39Z" fill="#264cff"/>
+      <ellipse rx="17" ry="44" fill="#fafaf6"/>
+    </g>
+  </defs>
+  <path fill="url(#dots)" d="M46 147C21 85 132 51 200 75C253 93 261 15 346 22C436 30 449 153 358 168C238 189 229 239 134 218Q64 202 46 147"/>
+  <g stroke="#11151c" stroke-width="14" fill="none" stroke-linecap="round">
+    <path d="M9 201C58 179 17 111 53 108C92 105 36 239 135 186"/>
+    <path d="M365 62C438 12 462 92 434 114C401 141 386 87 433 92Q469 95 482 132"/>
+  </g>
+  <g fill="#11151c" stroke="#11151c" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(193 154) rotate(-27)">
+      <use href="#plug"/>
+      <path fill="#fafaf6" d="M0-22H37A6 6 0 0 1 37-10H0C-5-10-5-22 0-22ZM0 10H37A6 6 0 0 1 37 22H0C-5 22-5 10 0 10Z"/>
+      <path d="M1-12H37M1 20H37" stroke-width="2"/>
+    </g>
+    <g transform="translate(298 95) rotate(153)">
+      <g transform="scale(1 -1)"><use href="#plug"/></g>
+      <ellipse cy="-16" rx="4" ry="8"/><ellipse cy="16" rx="4" ry="8"/>
+    </g>
+  </g>
+  <path fill="#264cff" d="M219 95 189 60 203 56ZM236 86 225 25 244 30ZM252 87 262 46 276 53ZM257 158 256 197 242 192ZM274 151 297 207 279 205ZM288 145 323 170 313 179Z"/>
+</svg>

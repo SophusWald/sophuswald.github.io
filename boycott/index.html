@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boycott — Build your blocklist</title>
+  <meta name="description" content="Explore who owns the sites you use, build a personal blocklist and find alternatives to big tech and media companies.">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="catalog.js"></script>
+  <script defer src="extension.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12l-5-5m5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2Q7 5 3.8 5v6q0 7 8.2 11 8.2-4 8.2-11V5Q17 5 12 2Z"/><path d="m8.5 11.7 2.4 2.4 4.8-5"/></symbol>
+    <symbol id="puzzle" viewBox="0 0 24 24"><path d="M4 5h4a3 3 0 1 1 6 0h4q1 0 1 1v4a3 3 0 1 1 0 6v4q0 1-1 1h-4a3 3 0 1 0-6 0H4q-1 0-1-1v-4a3 3 0 1 0 0-6V6q0-1 1-1Z"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="alphabet" viewBox="0 0 44 44"><path fill="#ea392e" fill-rule="evenodd" d="M3 40 18 4h8l15 36h-7l-3.6-9H13.6L10 40Zm13-15h12L22 10Z"/></symbol>
+    <symbol id="meta" viewBox="0 0 44 44"><path stroke="#0878ef" stroke-width="5.1" fill="none" d="M22 18C17 11 15 10 12 10 6 10 2.8 21 2.8 27 2.8 35 10 37 14 31L24 15Q31 5 37 15C42 23 43 34 36 34 32 34 30 30 22 18Z"/></symbol>
+    <symbol id="amazon" viewBox="0 0 44 44"><path fill="#161b22" fill-rule="evenodd" d="M10 12C11 1 34-1 34 12v12q0 2 2 4l-5 4q-2-1-4-4C16 39 5 29 10 20q3-5 16-6v-2c0-5-8-5-9 1ZM26 18q-11 0-9 7c2 5 10 1 9-7Z"/><path fill="#f90" d="M1 32q18 10 36 2Q21 49 1 32Zm32 1q5-4 10-2 0 6-5 9l2-7Z"/></symbol>
+    <symbol id="microsoft" viewBox="0 0 44 44"><path fill="#f35325" d="M4 4h17v17H4z"/><path fill="#81bc06" d="M23 4h17v17H23z"/><path fill="#05a6f0" d="M4 23h17v17H4z"/><path fill="#ffba08" d="M23 23h17v17H23z"/></symbol>
+    <symbol id="disney" viewBox="0 0 44 44"><text x="5" y="36" fill="#143179" font-family="Georgia,serif" font-size="39" font-style="italic" font-weight="bold">D</text></symbol>
+    <symbol id="comcast" viewBox="0 0 44 44"><g stroke-width="7" stroke-linecap="round"><path stroke="#f5bb00" d="m18 11 2 14"/><path stroke="#fa6b20" d="m9 16 10 11"/><path stroke="#e82536" d="m5 26 13 4"/><path stroke="#804798" d="m26 11-2 14"/><path stroke="#218ded" d="M35 16 25 27"/><path stroke="#16a75e" d="m39 26-13 4"/></g></symbol>
+    <symbol id="news" viewBox="0 0 44 44"><text x="4" y="36" font-family="Georgia,serif" font-size="40" font-style="italic" font-weight="bold">N</text></symbol>
+    <symbol id="fox" viewBox="0 0 44 44"><text y="30" textLength="44" lengthAdjust="spacingAndGlyphs" font-weight="950" font-size="24" fill="#12325a">FOX</text></symbol>
+  </svg>
+  <header>
+    <div class="wrap line">
+      <a class="brand" href="./"><img src="mark.svg" alt="" width="34" height="34">Boycott</a>
+      <nav>
+        <a href="#blocklist" aria-current="page">Blocklist</a>
+        <a href="#alternatives">Alternatives</a>
+        <button data-dialog="about">How it works</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>Build your <span>boycott.<svg viewBox="0 0 300 18" preserveAspectRatio="none" aria-hidden="true"><path fill="currentColor" d="M2 14Q80-4 214 2Q276 4 298 11L293 13Q170 1 6 18Z"/></svg></span></h1>
+        <p>Choose which tech and media giants to avoid. Block their sites in your browser and find independent alternatives.</p>
+      </div>
+      <img src="unplug.svg" width="490" height="240" alt="">
+    </section>
+
+    <noscript>Enable JavaScript to browse companies and build your blocklist.</noscript>
+    <div class="builder" id="blocklist">
+      <section>
+        <div class="line">
+          <h2>Companies <span id="count"></span></h2>
+          <button class="link" id="select">Select all</button>
+        </div>
+        <div class="filters">
+          <label class="search"><svg class="icon"><use href="#search-icon"/></svg>
+            <input type="search" id="search" aria-label="Search companies, services or domains" placeholder="Search companies or services…">
+          </label>
+          <label class="select">
+            <select id="category" aria-label="Filter companies by category">
+              <option value="">All categories</option>
+              <option>Technology</option><option>Entertainment</option><option>News</option>
+            </select>
+            <svg class="icon"><use href="#down"/></svg>
+          </label>
+        </div>
+        <div id="companies"></div>
+        <div id="empty" hidden>No matching companies. <button id="reset" class="link">Clear filters</button></div>
+      </section>
+      <aside id="summary">
+        <div class="panel">
+          <div class="line">
+            <h2><svg class="icon"><use href="#shield"/></svg>Your blocklist</h2>
+            <button id="clear" class="link">Clear</button>
+          </div>
+          <div class="stats" aria-live="polite">
+            <div><b id="total">0</b> <span id="company-label">Companies</span></div>
+            <div><b id="domains">0</b> <span id="domain-label">Domains</span></div>
+          </div>
+          <div id="picks"></div>
+          <button class="action primary" data-dialog="install"><svg class="icon"><use href="#puzzle"/></svg>Get browser extension</button>
+          <button class="action" data-dialog="export"><svg class="icon"><use href="#download"/></svg>Export blocklist</button>
+          <p class="privacy"><svg class="icon"><use href="#lock"/></svg><span id="privacy">Your choices stay in this browser.</span></p>
+        </div>
+      </aside>
+      <a class="mobile-summary primary" href="#summary" hidden></a>
+    </div>
+
+    <section id="alternatives">
+      <h2>Alternatives</h2>
+      <p>Start with one habit. Try a different service before you block the old one.</p>
+      <div class="choices">
+        <a href="https://www.mojeek.com/">Mojeek <small>Search with an independent web index</small></a>
+        <a href="https://joinpeertube.org/">PeerTube <small>Watch videos on community servers</small></a>
+        <a href="https://proton.me/mail">Proton Mail <small>Move your email away from Gmail or Outlook</small></a>
+        <a href="https://www.openstreetmap.org/">OpenStreetMap <small>Explore maps made by volunteers</small></a>
+        <a href="https://joinmastodon.org/">Mastodon <small>Join a social network run by communities</small></a>
+        <a href="https://signal.org/">Signal <small>Message friends and groups privately</small></a>
+        <a href="https://bookshop.org/">Bookshop.org <small>Buy books through independent shops</small></a>
+        <a href="https://www.propublica.org/">ProPublica <small>Read nonprofit investigative journalism</small></a>
+        <a href="https://archive.org/details/movies">Internet Archive <small>Browse archived films and television</small></a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap line"><a href="/">Sophus Valentin Willumsgaard</a><a href="#top">Back to top ↑</a></footer>
+
+  <dialog id="about" aria-labelledby="about-title">
+    <h2 id="about-title">How it works</h2>
+    <h3>Explore ownership</h3>
+    <p>Open a company to see its services, domains and ownership source. This is a selection of popular sites. Regional domains and recent acquisitions may be missing.</p>
+    <h3>Choose what to block</h3>
+    <p>Use a switch for a whole company or check individual services. A domain includes all its subdomains, so blocking google.com also affects Docs and Google sign-in.</p>
+    <h3>Apply your list</h3>
+    <p>Install the extension or import the exported list into a compatible blocker. This page alone cannot block sites. The extension blocks new visits in browser tabs. Apps, trackers and embedded videos are outside its scope.</p>
+    <p>The extension uses <a href="https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest">browser filtering rules</a> and keeps no browsing log. You can change the installed rules in its toolbar menu. This page and the extension save their choices separately.</p>
+  </dialog>
+  <dialog id="install" aria-labelledby="install-title">
+    <h2 id="install-title">Get the extension</h2>
+    <p id="install-info"></p>
+    <button class="action primary" id="zip"><svg class="icon"><use href="#download"/></svg>Download extension (.zip)</button>
+    <h3>Install in desktop Chrome or Chromium</h3>
+    <ol>
+      <li>Unzip the download and keep the folder on your computer.</li>
+      <li>Open <code>chrome://extensions</code> and turn on <b>Developer mode</b>.</li>
+      <li>Click <b>Load unpacked</b> and select the folder containing <code>manifest.json</code>.</li>
+    </ol>
+    <p>Use the Boycott toolbar menu to change the installed list. Changes here won’t sync. The extension is a manual install with no automatic updates.</p>
+    <a href="https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked">Chrome installation guide ↗</a>
+  </dialog>
+  <dialog id="export" aria-labelledby="export-title">
+    <h2 id="export-title">Export blocklist</h2>
+    <p id="export-info"></p>
+    <div id="formats">
+      <label for="format">Format</label>
+      <select id="format"><option value="ubo">uBlock Origin</option><option value="text">Plain domains</option><option value="hosts">Hosts file</option></select>
+      <p id="hint"></p>
+      <textarea readonly aria-label="Blocklist preview" rows="6"></textarea>
+      <div class="line">
+        <button id="copy" class="action">Copy</button>
+        <button id="save" class="action primary">Download .txt</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
