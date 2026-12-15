@@ -12,8 +12,6 @@ const { companies, sites, buildExtension } = vm.runInNewContext(
 );
 
 test('every site can be independently enabled in the same extension', () => {
-  // Chrome allows 50 simultaneously enabled static rulesets.
-  assert.ok(sites.length <= 50);
   assert.equal(new Set(sites.map(s => s.id)).size, sites.length);
   const domains = sites.flatMap(s => s.domains);
   for (const host of domains) {
@@ -22,8 +20,17 @@ test('every site can be independently enabled in the same extension', () => {
   }
 });
 
-test('download includes only the chosen services as enabled main-frame blocks', async () => {
-  const selected = new Set(['alphabet-youtube', 'amazon-twitch']);
+test('personal control is distinct from a founder’s minority investment', () => {
+  const holdings = name => companies.filter(c => c.owner?.includes(name))
+    .flatMap(company => company.sites.flatMap(site => site.domains));
+  assert.ok(holdings('Bezos').includes('washingtonpost.com'));
+  assert.ok(holdings('Bezos').includes('blueorigin.com'));
+  assert.ok(!holdings('Bezos').includes('amazon.com'));
+  assert.ok(holdings('Musk').includes('x.com'));
+  assert.ok(holdings('Musk').includes('grok.com'));
+});
+
+async function unpack(selected) {
   const bytes = Buffer.from(await buildExtension(companies, selected).arrayBuffer());
   const files = new Map();
   // The generator writes uncompressed local records with sizes in their headers.
@@ -37,15 +44,33 @@ test('download includes only the chosen services as enabled main-frame blocks', 
   }
   const manifest = JSON.parse(files.get('manifest.json'));
   assert.deepEqual(manifest.permissions, ['declarativeNetRequest']);
-  const rulesets = manifest.declarative_net_request.rule_resources;
-  assert.equal(rulesets.length, sites.length);
-  assert.deepEqual(new Set(rulesets.filter(r => r.enabled).map(r => r.id)), selected);
-  for (const site of sites) {
-    const resource = rulesets.find(r => r.id === site.id);
-    const rules = JSON.parse(files.get(resource.path));
-    assert.deepEqual(rules, [{
-      id: 1, action: { type: 'block' },
-      condition: { requestDomains: [...site.domains], resourceTypes: ['main_frame'] }
+  return files;
+}
+
+test('the installed rule covers exactly the chosen domains, including select all', async () => {
+  for (const ids of [[], ['alphabet-youtube', 'amazon-twitch'], sites.map(site => site.id)]) {
+    const selected = new Set(ids);
+    const files = await unpack(selected);
+    const domains = JSON.parse(files.get('domains.json'));
+    for (const site of sites) assert.deepEqual(domains[site.id], [...site.domains]);
+
+    let listener;
+    const updates = [];
+    const chrome = {
+      runtime: { onInstalled: { addListener: handler => { listener = handler; } } },
+      declarativeNetRequest: { updateDynamicRules: update => updates.push(JSON.parse(JSON.stringify(update))) }
+    };
+    const context = vm.createContext({ chrome, importScripts: name => vm.runInContext(files.get(name), context) });
+    vm.runInContext(files.get('install.js'), context);
+    listener({ reason: 'install' });
+    listener({ reason: 'update' });
+    const hosts = [...sites.filter(site => selected.has(site.id)).flatMap(site => site.domains)];
+    assert.deepEqual(updates, [{
+      removeRuleIds: [1],
+      addRules: hosts.length ? [{
+        id: 1, action: { type: 'block' },
+        condition: { requestDomains: hosts, resourceTypes: ['main_frame'] }
+      }] : []
     }]);
   }
 });

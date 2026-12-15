@@ -36,8 +36,7 @@ function companyRow(company) {
   row.innerHTML = `
     <div class="row">
       <button class="info" aria-expanded="false" aria-controls="details-${id}">
-        <span class="logo"><svg aria-hidden="true"><use href="#${id}"/></svg></span>
-        <span class="text"><strong>${name}</strong><small>${preview}${sites.length > 4 ? '…' : ''}</small></span>
+        <span class="text"><strong>${name}</strong>${company.owner ? `<span class="owner">${company.owner}</span>` : ''}<small>${preview}${sites.length > 4 ? '…' : ''}</small></span>
         <span class="expand"><span>${count(sites.flatMap(s => s.domains).length, 'domain')}</span>${icon('down')}</span>
       </button>
       <input class="switch" type="checkbox" aria-label="Block all ${name} services">
@@ -46,6 +45,7 @@ function companyRow(company) {
       ${company.note ? `<p>${company.note}</p>` : ''}
       ${sites.map(site => `<label><input type="checkbox" id="site-${site.id}"><span>${site.name}<small>${site.domains.join(', ')}</small></span></label>`).join('')}
       <a class="link" href="${company.source}" target="_blank" rel="noreferrer">Ownership source ${icon('arrow')}</a>
+      ${company.contextSource ? `<a class="link" href="${company.contextSource}" target="_blank" rel="noreferrer">More context ${icon('arrow')}</a>` : ''}
     </div>`;
   const button = row.querySelector('.info');
   const details = row.querySelector('.details');
@@ -99,11 +99,13 @@ function filter() {
   const category = $('#category').value;
   const visible = [];
   for (const { company, row } of rows) {
-    const terms = [company.name, ...company.sites.flatMap(s => [s.name, ...s.domains])];
-    row.hidden = (category && company.category !== category) ||
+    const terms = [company.name, company.owner || '', ...company.sites.flatMap(s => [s.name, ...s.domains])];
+    const matchesCategory = category === 'owners' ? !!company.owner : !category || company.category === category;
+    row.hidden = !matchesCategory ||
       !terms.some(term => term.toLowerCase().includes(query) || query.endsWith('.' + term) && term.includes('.'));
     if (!row.hidden) visible.push(company);
   }
+  $('#owner-help').hidden = category !== 'owners' || !visible.length;
   visibleSites = visible.flatMap(company => company.sites);
   $('#count').textContent = visible.length;
   $('#empty').hidden = visible.length > 0;
@@ -120,7 +122,7 @@ $('#select').onclick = () => choose(visibleSites, !visibleSites.every(isSelected
 $('#clear').onclick = () => choose(sites, false);
 const narrow = matchMedia('(max-width: 640px)');
 function updatePlaceholder() {
-  $('#search').placeholder = narrow.matches ? 'Search…' : 'Search companies or services…';
+  $('#search').placeholder = narrow.matches ? 'Search…' : 'Search companies, owners or services…';
 }
 narrow.addEventListener('change', updatePlaceholder);
 updatePlaceholder();
