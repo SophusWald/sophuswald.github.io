@@ -20,12 +20,19 @@ test('every site can be independently enabled in the same extension', () => {
   }
 });
 
-test('personal control is distinct from a founder’s minority investment', () => {
+test('one Bezos switch covers Amazon, The Washington Post and Blue Origin', () => {
+  const groups = companies.filter(c => c.owner === 'Jeff Bezos');
+  assert.equal(groups.length, 1);
+  const services = new Map(groups[0].sites.map(site => [site.id, site.domains]));
+  assert.ok(services.get('amazon-amazon').includes('amazon.com'));
+  assert.ok(services.get('amazon-twitch').includes('twitch.tv'));
+  assert.ok(services.get('nash-the-washington-post').includes('washingtonpost.com'));
+  assert.ok(services.get('blueorigin-blue-origin').includes('blueorigin.com'));
+});
+
+test('Musk services remain grouped together', () => {
   const holdings = name => companies.filter(c => c.owner?.includes(name))
     .flatMap(company => company.sites.flatMap(site => site.domains));
-  assert.ok(holdings('Bezos').includes('washingtonpost.com'));
-  assert.ok(holdings('Bezos').includes('blueorigin.com'));
-  assert.ok(!holdings('Bezos').includes('amazon.com'));
   assert.ok(holdings('Musk').includes('x.com'));
   assert.ok(holdings('Musk').includes('grok.com'));
 });

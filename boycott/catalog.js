@@ -28,16 +28,26 @@ const companies = [
     }
   },
   {
-    id: 'amazon', name: 'Amazon', category: 'Technology',
-    source: 'https://www.aboutamazon.com/what-we-do',
+    id: 'amazon', name: 'Jeff Bezos', category: ['Technology', 'News'],
+    owner: 'Jeff Bezos',
+    preview: 'Amazon, The Washington Post, Blue Origin, Twitch',
+    source: 'https://www.forbes.com/profile/jeff-bezos/',
+    contextSource: 'https://www.aboutamazon.com/what-we-do',
+    // Keep saved choices from when these were separate entries.
+    siteIds: {
+      'The Washington Post': 'nash-the-washington-post',
+      'Blue Origin': 'blueorigin-blue-origin'
+    },
     services: {
       'Amazon': ['amazon.com', 'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.se', 'amazon.it', 'amazon.es', 'amazon.ca', 'amzn.to'],
+      'The Washington Post': ['washingtonpost.com', 'wapo.st'],
+      'Blue Origin': ['blueorigin.com'],
       'Prime Video': ['primevideo.com'],
       'Twitch': ['twitch.tv'],
       'Audible': ['audible.com', 'audible.co.uk', 'audible.de'],
       'Wondery': ['wondery.com']
     },
-    note: 'Amazon includes the store, Music, the AWS console at aws.amazon.com and Prime Video pages on Amazon. Sites hosted on AWS do not automatically match. For The Washington Post, see Nash Holdings, the company Jeff Bezos owns separately from Amazon.'
+    note: 'This switch covers Amazon and its services, The Washington Post and Blue Origin. The Amazon checkbox includes the store, Music and the AWS console. Sites hosted on AWS do not automatically match.'
   },
   {
     id: 'microsoft', name: 'Microsoft', category: 'Technology',
@@ -93,23 +103,6 @@ const companies = [
       'Tubi': ['tubitv.com'],
       'Fox': ['fox.com']
     }
-  },
-  {
-    id: 'nash', name: 'Nash Holdings', category: 'News',
-    owner: 'Jeff Bezos',
-    source: 'https://www.washingtonpost.com/business/economy/washington-post-closes-sale-to-amazon-founder-jeff-bezos/2013/10/01/fca3b16a-2acf-11e3-97a3-ff2758228523_story.html',
-    services: {
-      'The Washington Post': ['washingtonpost.com', 'wapo.st']
-    },
-    note: 'Jeff Bezos bought The Washington Post through his private company Nash Holdings. Selecting Amazon leaves the newspaper accessible.'
-  },
-  {
-    id: 'blueorigin', name: 'Blue Origin', category: 'Technology',
-    owner: 'Jeff Bezos',
-    source: 'https://www.forbes.com/profile/jeff-bezos/',
-    contextSource: 'https://www.blueorigin.com/news/blue-origin-raises-more-than-10-billion-in-series-a',
-    note: 'Forbes estimates that Jeff Bezos holds a majority stake in Blue Origin.',
-    services: { 'Blue Origin': ['blueorigin.com'] }
   },
   {
     id: 'apple', name: 'Apple', category: 'Technology',
@@ -268,8 +261,9 @@ const companies = [
 ];
 
 for (const company of companies) {
+  company.categories = [company.category].flat();
   company.sites = Object.entries(company.services).map(([name, domains]) => ({
-    name, domains, id: company.id + '-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    name, domains, id: company.siteIds?.[name] ?? company.id + '-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
   }));
 }
 const sites = companies.flatMap(company => company.sites);

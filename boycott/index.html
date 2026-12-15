@@ -45,7 +45,7 @@
     <div class="builder" id="blocklist">
       <section>
         <div class="line">
-          <h2>Companies <span id="count"></span></h2>
+          <h2>Directory <span id="count"></span></h2>
           <button class="link" id="select">Select all</button>
         </div>
         <div class="filters">
@@ -61,9 +61,9 @@
             <svg class="icon"><use href="#down"/></svg>
           </label>
         </div>
-        <p id="owner-help" hidden>These companies have named private owners or people with majority voting power. Select all to include the visible companies.</p>
+        <p id="owner-help" hidden>Search by name to find related businesses. Select all to include the visible groups.</p>
         <div id="companies"></div>
-        <div id="empty" hidden>No matching companies. <button id="reset" class="link">Clear filters</button></div>
+        <div id="empty" hidden>No matching groups. <button id="reset" class="link">Clear filters</button></div>
       </section>
       <aside id="summary">
         <div class="panel">
@@ -72,7 +72,7 @@
             <button id="clear" class="link">Clear</button>
           </div>
           <div class="stats" aria-live="polite">
-            <div><b id="total">0</b> <span id="company-label">Companies</span></div>
+            <div><b id="total">0</b> <span id="company-label">Groups</span></div>
             <div><b id="domains">0</b> <span id="domain-label">Domains</span></div>
           </div>
           <div id="picks"></div>
@@ -105,10 +105,10 @@
   <dialog id="about" aria-labelledby="about-title">
     <h2 id="about-title">How it works</h2>
     <h3>Explore ownership</h3>
-    <p>Open a company to see its services, domains and ownership source. This is a selection of popular sites. Regional domains and recent acquisitions may be missing.</p>
-    <p>Choose <b>Individual owners</b> to find businesses held privately or controlled through majority voting rights. The list covers selected owners and excludes companies connected solely through minority investments.</p>
+    <p>Open a group to see its services, domains and sources. This is a selection of popular sites. Regional domains and recent acquisitions may be missing.</p>
+    <p>Choose <b>Individual owners</b> to find businesses linked to the same person. For example, the Jeff Bezos group includes Amazon, The Washington Post and Blue Origin.</p>
     <h3>Choose what to block</h3>
-    <p>Use a switch for a whole company or check individual services. A domain includes all its subdomains, so blocking google.com also affects Docs and Google sign-in.</p>
+    <p>Use a switch for a whole group or check individual services. A domain includes all its subdomains, so blocking google.com also affects Docs and Google sign-in.</p>
     <h3>Apply your list</h3>
     <p>Install the extension or import the exported list into a compatible blocker. This page alone cannot block sites. The extension blocks new visits in browser tabs. Apps, trackers and embedded videos are outside its scope.</p>
     <p>The extension uses <a href="https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest">browser filtering rules</a> and keeps no browsing log. You can change the installed rules in its toolbar menu. This page and the extension save their choices separately.</p>

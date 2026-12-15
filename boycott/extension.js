@@ -10,12 +10,13 @@ function buildExtension(companies, selected) {
       domains[site.id] = site.domains;
       entries += `<label><input type="checkbox" value="${site.id}"><span>${site.name}<small>${site.domains.join(', ')}</small></span></label>`;
     }
-    const owner = company.owner ? `<small class="owner">${company.owner}</small>` : '';
+    const subtitle = company.owner === company.name ? company.preview : company.owner;
+    const owner = subtitle ? `<small class="owner">${subtitle}</small>` : '';
     menu += `<section><input type="checkbox" aria-label="Block all ${company.name} services">
       <details><summary>${company.name}${owner}</summary>${entries}</details></section>`;
   }
   files['manifest.json'] = JSON.stringify({
-    manifest_version: 3, name: 'Boycott', version: '1.1.0', minimum_chrome_version: '120',
+    manifest_version: 3, name: 'Boycott', version: '1.2.0', minimum_chrome_version: '120',
     description: 'Block visits to selected tech and media sites by company, owner or service.',
     permissions: ['declarativeNetRequest'],
     action: { default_popup: 'popup.html' },
@@ -45,7 +46,7 @@ input { margin: 2px; width: 16px; height: 16px; accent-color: #39625b }
 input[type=search] { box-sizing: border-box; width: 100%; height: 34px; margin: 0 0 8px; padding: 5px }
 [hidden] { display: none }
 </style>
-<h1>Boycott</h1><p>Checked sites and their subdomains are blocked on new visits. Expand a company to edit its services.</p>
+<h1>Boycott</h1><p>Checked sites and their subdomains are blocked on new visits. Expand a group to edit its services.</p>
 <input type="search" placeholder="Search companies, owners or services" aria-label="Search companies, owners or services">
 <label><input type="checkbox" id="owners">Individual owners only</label>
 <main inert><button hidden id="matches"></button>${menu}</main><p role="status"></p>
@@ -77,7 +78,7 @@ function popup() {
     const shown = menu.querySelectorAll('section:not([hidden])');
     matches.hidden = shown.length < 2 || (!owners.checked && !search.value.trim());
     const all = [...shown].every(group => group.querySelector('input').checked);
-    matches.textContent = (all ? 'Unblock' : 'Block') + ' all ' + shown.length + ' matching companies';
+    matches.textContent = (all ? 'Unblock' : 'Block') + ' all ' + shown.length + ' matching groups';
   }
   matches.onclick = () => {
     const shown = menu.querySelectorAll('section:not([hidden]) input[value]');

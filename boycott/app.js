@@ -36,7 +36,7 @@ function companyRow(company) {
   row.innerHTML = `
     <div class="row">
       <button class="info" aria-expanded="false" aria-controls="details-${id}">
-        <span class="text"><strong>${name}</strong>${company.owner ? `<span class="owner">${company.owner}</span>` : ''}<small>${preview}${sites.length > 4 ? '…' : ''}</small></span>
+        <span class="text"><strong>${name}</strong>${company.owner && company.owner !== name ? `<span class="owner">${company.owner}</span>` : ''}<small>${preview}${sites.length > 4 ? '…' : ''}</small></span>
         <span class="expand"><span>${count(sites.flatMap(s => s.domains).length, 'domain')}</span>${icon('down')}</span>
       </button>
       <input class="switch" type="checkbox" aria-label="Block all ${name} services">
@@ -85,7 +85,7 @@ function refresh() {
   }
   const d = domains().length;
   $('#total').textContent = n;
-  $('#company-label').textContent = n === 1 ? 'Company' : 'Companies';
+  $('#company-label').textContent = n === 1 ? 'Group' : 'Groups';
   $('#domains').textContent = d;
   $('#domain-label').textContent = d === 1 ? 'Domain' : 'Domains';
   $('#clear').disabled = !n;
@@ -100,7 +100,7 @@ function filter() {
   const visible = [];
   for (const { company, row } of rows) {
     const terms = [company.name, company.owner || '', ...company.sites.flatMap(s => [s.name, ...s.domains])];
-    const matchesCategory = category === 'owners' ? !!company.owner : !category || company.category === category;
+    const matchesCategory = category === 'owners' ? !!company.owner : !category || company.categories.includes(category);
     row.hidden = !matchesCategory ||
       !terms.some(term => term.toLowerCase().includes(query) || query.endsWith('.' + term) && term.includes('.'));
     if (!row.hidden) visible.push(company);
